@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<title>3D 초등 과학 실험실</title>
+<meta name="theme-color" content="#1f7a63">
+<meta name="app-version" content="0.1.0">
+<meta name="description" content="과학 실험실과 준비실을 1인칭으로 돌아다니며 시약을 붓고 섞어 pH와 지시약 색 변화를 관찰하는 3D 초등 과학 실험 샌드박스 (오프라인 지원)">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+<link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="과학 실험실">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<style id="pwa-style">
+/* PWA 배포 빌드 전용: 오른쪽 위(초기화 버튼 아래) 작은 버전 배지 · 새 버전 알림 */
+#pwa-ver{position:fixed;right:calc(12px + env(safe-area-inset-right));top:calc(62px + env(safe-area-inset-top));z-index:4;display:block;padding:3px 8px 2px;border-radius:999px;background:rgba(255,253,247,.9);color:#3f5159;font:700 11px/1.5 "Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",system-ui,sans-serif;letter-spacing:.02em;white-space:nowrap;box-shadow:0 1px 4px rgba(34,52,58,.22);pointer-events:none;-webkit-user-select:none;user-select:none}
+#loading ~ #pwa-ver{visibility:hidden}
+#side:has(> section:not([hidden])) ~ #pwa-ver{visibility:hidden}
+</style>
+<link rel="stylesheet" href="style.css">
+<script type="importmap">
+{ "imports": { "three": "./vendor/three/three.module.min.js", "three/addons/": "./vendor/three/" } }
+</script>
+</head>
+<body>
+<canvas id="view" aria-label="3D 과학 실험실"></canvas>
+<div id="cross" aria-hidden="true"></div>
+
+<div id="top">
+  <div class="seg" role="group" aria-label="도움말 모드">
+    <button id="mode-free" type="button" aria-pressed="true">자유 모드</button>
+    <button id="mode-tips" type="button" aria-pressed="false">교사 팁 · 정답 보기</button>
+  </div>
+  <button id="reset" type="button">전체 초기화</button>
+</div>
+
+<div id="side">
+  <section id="card" hidden aria-label="비커 요약"></section>
+  <section id="tips" hidden aria-label="교사 팁"></section>
+</div>
+
+<div id="stick" aria-label="이동 조이스틱"><div id="knob"></div></div>
+
+<div id="act-area">
+  <div id="aim-name" aria-live="polite"></div>
+  <button id="act" type="button" hidden></button>
+</div>
+<div id="held" hidden></div>
+<div id="hint" role="status"></div>
+<div id="loading">실험실을 준비하고 있어요…</div>
+<script type="module" src="src/main.js"></script>
+
+<!-- PWA: 버전 배지 + 새 버전 적용 토스트 + 서비스워커 등록 (배포 빌드 전용, 실험실 코드와 분리) -->
+<div id="pwa-ver" data-testid="version-badge" aria-label="버전 v0.1.0">v0.1.0</div>
+<div id="pwa-update-toast" role="status" aria-live="polite" hidden style="position:fixed;top:calc(env(safe-area-inset-top, 0px) + 62px);left:50%;transform:translateX(-50%);z-index:2147483000;display:flex;align-items:center;gap:8px;max-width:calc(100vw - 20px);padding:8px 10px 8px 14px;border-radius:14px;background:#fffdf7;color:#22343a;font:700 14px/1.35 'Apple SD Gothic Neo','Malgun Gothic','Noto Sans KR',system-ui,sans-serif;box-shadow:0 2px 0 rgba(34,52,58,.16),0 8px 24px rgba(34,52,58,.34);box-sizing:border-box;">
+  <span id="pwa-update-text" style="white-space:nowrap;">새 버전이 준비됐어요</span>
+  <button type="button" id="pwa-update-apply" style="appearance:none;border:0;border-radius:9px;background:#1f7a63;color:#fff;font:700 13.5px/1 inherit;padding:10px 12px;cursor:pointer;white-space:nowrap;">새 버전 적용 → 새로고침</button>
+  <button type="button" id="pwa-update-dismiss" aria-label="알림 닫기" style="appearance:none;border:0;background:transparent;color:#4e6066;font:700 15px/1 inherit;padding:8px 8px;cursor:pointer;">✕</button>
+</div>
+<script>
+/* PWA boot (v0.1.0) — 실험실 스크립트와 독립적으로 동작 */
+(function () {
+  'use strict';
+  var PAGE_VERSION = '0.1.0';
+  var toast = document.getElementById('pwa-update-toast');
+  var applyBtn = document.getElementById('pwa-update-apply');
+  var dismissBtn = document.getElementById('pwa-update-dismiss');
+  var badge = document.getElementById('pwa-ver');
+  var waitingWorker = null;
+  var reloading = false;
+  var dismissed = false;
+
+  function syncBadge(v) {
+    var ver = v || (window.__PWA__ && window.__PWA__.version) || PAGE_VERSION;
+    if (!badge || !ver) return;
+    badge.textContent = 'v' + ver;
+    badge.setAttribute('aria-label', '버전 v' + ver);
+  }
+  syncBadge();
+
+  function showToast(msg) {
+    if (!toast || dismissed) return;
+    if (msg) document.getElementById('pwa-update-text').textContent = msg;
+    toast.hidden = false;
+  }
+  function hideToast() { if (toast) toast.hidden = true; }
+  function applyUpdate() {
+    var w = waitingWorker || (window.__PWA__ && window.__PWA__.reg && window.__PWA__.reg.waiting);
+    if (w) {
+      reloading = true;
+      try { w.postMessage({ type: 'SKIP_WAITING' }); } catch (e) {}
+      setTimeout(function () { if (reloading) location.reload(); }, 1200);
+    } else {
+      reloading = true;
+      location.reload();
+    }
+  }
+  if (applyBtn) applyBtn.addEventListener('click', applyUpdate);
+  if (dismissBtn) dismissBtn.addEventListener('click', function () { dismissed = true; hideToast(); });
+
+  function cmp(a, b) {
+    var pa = String(a).split('.'), pb = String(b).split('.');
+    for (var i = 0; i < 3; i++) {
+      var x = parseInt(pa[i] || '0', 10), y = parseInt(pb[i] || '0', 10);
+      if (x !== y) return x > y ? 1 : -1;
+    }
+    return 0;
+  }
+  var swReg = null;
+  function checkVersion() {
+    if (dismissed) return;
+    fetch('version.json?ts=' + Date.now(), { cache: 'no-store' })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (j) {
+        if (j && j.version && cmp(j.version, PAGE_VERSION) > 0) {
+          showToast('새 버전 v' + j.version + '이 나왔어요');
+          if (swReg) { try { swReg.update(); } catch (e) {} }
+        }
+      })
+      .catch(function () {});
+  }
+
+  window.__PWA__ = { supported: 'serviceWorker' in navigator, version: PAGE_VERSION, applyUpdate: applyUpdate, checkVersion: checkVersion };
+  if (!('serviceWorker' in navigator)) { syncBadge(PAGE_VERSION); return; }
+
+  navigator.serviceWorker.addEventListener('controllerchange', function () {
+    if (reloading) { reloading = false; location.reload(); }
+  });
+
+  window.addEventListener('load', function () {
+    navigator.serviceWorker.register('sw.js', { scope: './', updateViaCache: 'none' }).then(function (reg) {
+      swReg = reg;
+      window.__PWA__.reg = reg;
+      syncBadge(PAGE_VERSION);
+
+      function trackWorker(worker) {
+        if (!worker) return;
+        worker.addEventListener('statechange', function () {
+          if (worker.state === 'installed' && navigator.serviceWorker.controller) {
+            waitingWorker = worker;
+            window.__PWA__.waiting = true;
+            showToast('새 버전이 준비됐어요');
+          }
+        });
+      }
+      reg.addEventListener('updatefound', function () { trackWorker(reg.installing); });
+      if (reg.waiting && navigator.serviceWorker.controller) {
+        waitingWorker = reg.waiting;
+        window.__PWA__.waiting = true;
+        showToast('새 버전이 준비됐어요');
+      }
+      if (reg.installing) trackWorker(reg.installing);
+
+      var lastCheck = 0;
+      function checkSw() {
+        var now = Date.now();
+        if (now - lastCheck < 5 * 60 * 1000) return;
+        lastCheck = now;
+        try { reg.update().catch(function () {}); } catch (e) {}
+      }
+      document.addEventListener('visibilitychange', function () {
+        if (document.visibilityState === 'visible') { checkSw(); checkVersion(); }
+      });
+      window.addEventListener('online', function () { checkSw(); });
+      setInterval(function () { if (document.visibilityState === 'visible') checkSw(); }, 30 * 60 * 1000);
+      checkVersion();
+    }).catch(function (e) {
+      if (window.console && console.warn) console.warn('[PWA] service worker registration failed', e);
+      window.__PWA__.registered = false;
+    });
+  });
+})();
+</script>
+</body>
+</html>

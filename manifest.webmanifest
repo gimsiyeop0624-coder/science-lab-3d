@@ -1,0 +1,43 @@
+{
+  "name": "3D 초등 과학 실험실",
+  "short_name": "과학 실험실",
+  "description": "과학 실험실과 준비실을 1인칭으로 돌아다니며 시약을 붓고 섞어 pH와 지시약 색 변화를 관찰하는 3D 초등 과학 실험 샌드박스 (오프라인 지원)",
+  "lang": "ko",
+  "dir": "ltr",
+  "id": "./",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#e9efe8",
+  "theme_color": "#1f7a63",
+  "categories": [
+    "education",
+    "games"
+  ],
+  "icons": [
+    {
+      "src": "icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/icon-192-maskable.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "icons/icon-512-maskable.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
