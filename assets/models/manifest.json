@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "note": "enabled를 true로 바꾸면 같은 폴더의 <슬롯>.glb를 씁니다. false이거나 빠진 슬롯은 요청하지 않습니다.",
+  "slots": {
+    "beaker_250ml": { "file": "beaker_250ml.glb", "enabled": true },
+    "reagent_bottle": { "file": "reagent_bottle.glb", "enabled": true },
+    "dropper": { "file": "dropper.glb", "enabled": true },
+    "lab_table": { "file": "lab_table.glb", "enabled": true },
+    "prep_shelf": { "file": "prep_shelf.glb", "enabled": true },
+    "sink_unit": { "file": "sink_unit.glb", "enabled": true },
+    "lab_door": { "file": "lab_door.glb", "enabled": true },
+    "litmus_paper": { "file": "litmus_paper.glb", "enabled": true }
+  }
+}
