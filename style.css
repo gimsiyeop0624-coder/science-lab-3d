@@ -24,10 +24,14 @@ button:focus-visible { outline: 3px solid #f0a92b; outline-offset: 2px; }
 #card .row { display: flex; align-items: center; gap: 10px; }
 #card .swatch { width: 30px; height: 30px; border-radius: 6px; border: 1px solid var(--line); flex: none; }
 #card .ph { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
+#card .hot { color: #b3471b; font-weight: 700; }
 #card .muted { color: #4e6066; }
 #tips p, #tips ol { margin: 0 0 6px; } #tips ol { padding-left: 18px; margin-bottom: 0; }
 
 #act-area { position: fixed; right: calc(20px + env(safe-area-inset-right)); bottom: calc(24px + env(safe-area-inset-bottom)); display: grid; justify-items: end; gap: 8px; pointer-events: none; }
+#dose { display: grid; grid-template-columns: 56px 56px; gap: 8px; pointer-events: auto; }
+#dose button { height: 44px; padding: 0; border-radius: 12px; background: var(--paper); border: 1px solid var(--line); font-size: 14px; font-weight: 700; white-space: nowrap; }
+#dose button[aria-pressed="true"] { background: var(--ink); color: #fff; }
 #act-name { display: block; font-size: 13px; font-weight: 600; line-height: 1.2; opacity: .92; }
 #act-label { display: block; line-height: 1.25; }
 #act { pointer-events: auto; min-width: 112px; max-width: 148px; min-height: 112px; padding: 0 14px; border-radius: 56px; background: var(--go); color: #fff; font-size: 20px; font-weight: 700; box-shadow: 0 3px 10px rgba(20, 50, 40, .3); }
@@ -57,6 +61,9 @@ button:focus-visible { outline: 3px solid #f0a92b; outline-offset: 2px; }
   #card { width: 200px; flex: none; }
   #tips { margin-left: auto; max-width: calc(50vw - 32px); }
   #act-area { grid-auto-flow: column; align-items: center; }
-  #tips p, #tips ol { margin-bottom: 2px; }
+  /* 용량 칩과 겹치지 않게 조이스틱 바로 옆으로 */
+  #held { left: calc(160px + env(safe-area-inset-left)); transform: none; }
+  #side #tips { padding: 7px 12px; }
+  #tips p, #tips ol { margin-bottom: 0; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
