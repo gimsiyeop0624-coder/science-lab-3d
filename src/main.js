@@ -2,10 +2,12 @@ import * as THREE from 'three';
 import { SOLUTIONS, INDICATORS, INITIAL_PROPS, TIPS, POUR_ML, DROP_ML, BOTTLE_ML, DROPPER_ML, BEAKER_ML } from './content/acid-base.js';
 import * as chem from './chem.js';
 import * as L from './layout.js';
-import { loadModels, labelMesh, textTexture, cyl, MAT } from './models.js';
+import { loadModels, labelMesh, cyl, MAT } from './models.js';
+import { textTexture } from './textures.js';
+import { actionAt, resumeAt, assistOrder, smooth, CARD_DELAY_S } from './feel.js';
 import { buildWorld, solidAim } from './world.js';
 import { createControls, LOOK } from './controls.js';
-import { createBubbles, createStream } from './effects.js';
+import { createBubbles, createStream, createImpact } from './effects.js';
 
 const $ = (id) => document.getElementById(id);
 const LITMUS = { red: ['빨강', '#d8344a'], blue: ['파랑', '#3558c0'], purple: ['보라', '#8a63b8'] };
@@ -31,7 +33,8 @@ camera.rotation.order = 'YXZ';
 
 const models = await loadModels('assets/models/');
 const world = buildWorld(scene, models, { shadows: !small });
-const stream = createStream(scene);
+const stream = createStream(scene), impact = createImpact(scene, INNER.r);
+const calm = matchMedia('(prefers-reduced-motion: reduce)');
 // 물 나오는 곳과 물받이 바닥 높이. GLB 싱크대는 물받이가 더 깊고 수도꼭지가 낮습니다.
 const sink = L.FIXTURES.find((f) => f.id === 'sink');
 const TAP = { x: sink.x + 0.38, z: sink.z - 0.03, ...(models.status.sink_unit === 'glb' ? { top: 0.97, floor: 0.765 } : { top: 1.05, floor: 0.87 }) };
@@ -39,7 +42,8 @@ const TAP = { x: sink.x + 0.38, z: sink.z - 0.03, ...(models.status.sink_unit ==
 // ── 상태 ────────────────────────────────────────────────
 const player = { ...L.PLAYER.start };
 const door = { open: false, angle: 0, from: 0, to: 0, t: 1 };
-let held = null, mode = 'free', paused = false, hintVisible = false, clock = 0, anim = null;
+let held = null, mode = 'free', paused = false, hintVisible = false, clock = 0, anim = null, queued = false;
+const push = { w: 0, at: new THREE.Vector3(), cancelled: false }; // 「실험 순간」에 카메라가 다가간 정도
 const contextLog = [];
 
 const surfaceById = Object.fromEntries(L.SURFACES.map((s) => [s.id, s]));
@@ -55,23 +59,23 @@ const blobGeo = new THREE.CircleGeometry(1, 20).rotateX(-Math.PI / 2);
 
 function createProp(def) {
   const k = KIND[def.kind], info = SOLUTIONS[def.id] || INDICATORS[def.id];
-  const p = { def, id: def.id, kind: def.kind, name: def.name || info.name, r: k.r, group: new THREE.Group(), placedOn: null };
+  const p = { def, id: def.id, kind: def.kind, name: def.name || info.name, call: info?.call || def.name || info.name, r: k.r, group: new THREE.Group(), placedOn: null };
   const { root, parts } = models.create(k.slot, info ? { liquid: info.tint, cap: info.cap } : {});
   p.parts = parts;
   p.group.add(root);
-  if (def.kind === 'bottle') p.group.add(labelMesh(info.name, info.cap, { r: 0.0356, h: 0.052, y: 0.05 }));
+  if (def.kind === 'bottle') p.group.add(labelMesh(info.name, info.cap, { r: 0.0356, h: 0.064, y: 0.049 }));
   if (def.kind === 'dropper') {
     // 스포이트 받침: 놓여 있을 때만 보입니다
-    p.stand = new THREE.Group().add(cyl(0.028, 0.03, 0.04, MAT.white), labelMesh(info.short, info.tint, { r: 0.0302, h: 0.034, y: 0.021 }));
+    p.stand = new THREE.Group().add(cyl(0.028, 0.03, 0.04, MAT.white), labelMesh(info.short, info.tint, { r: 0.0302, h: 0.036, y: 0.021 }));
     root.position.y = 0.012;
     p.group.add(p.stand);
   }
   if (def.kind === 'beaker') {
-    p.liquid = new THREE.Mesh(new THREE.CylinderGeometry(INNER.r, INNER.r, 1, 28).translate(0, 0.5, 0), new THREE.MeshStandardMaterial({ transparent: true, opacity: 0.9, roughness: 0.25 }));
+    p.liquid = new THREE.Mesh(new THREE.CylinderGeometry(INNER.r, INNER.r, 1, 28).translate(0, 0.5, 0), new THREE.MeshStandardMaterial({ transparent: true, opacity: 0.93, roughness: 0.2, emissiveIntensity: 0.22 }));
     p.liquid.position.y = INNER.bottom; p.liquid.renderOrder = 1;
     p.bubbles = createBubbles(INNER.r);
     p.group.add(p.liquid, p.bubbles.mesh);
-    p.level = 0;
+    p.level = p.surge = p.revealAt = 0;
   }
   p.blob = new THREE.Mesh(blobGeo, blobMat);
   p.blob.scale.setScalar(k.r * 1.15); p.blob.position.y = 0.0015;
@@ -96,22 +100,26 @@ function setPlaced(p, surface, x, z, rot) {
 const facing = (surface) => (surface.id.startsWith('shelf') ? -Math.PI / 2 : Math.round(player.yaw / (Math.PI / 2)) * (Math.PI / 2));
 
 function reset(log = true) {
-  held = null; anim = null; stream.hide();
+  held = null; anim = null; queued = false; stream.hide(); impact.hide();
   for (const p of props) {
-    const s = surfaceById[p.def.surface];
-    setPlaced(p, s, p.kind === 'beaker' || p.kind === 'litmus' ? s.minX + 0.15 : s.minX + 0.17, (s.minZ + s.maxZ) / 2 + p.def.u, -Math.PI / 2);
+    const s = L.startSpot(p.def);
+    setPlaced(p, s.surface, s.x, s.z, s.rot);
     p.remaining = p.kind === 'bottle' ? BOTTLE_ML : p.kind === 'dropper' ? DROPPER_ML : undefined;
-    if (p.kind === 'beaker') { p.mix = chem.emptyMix(); p.litmus = null; p.level = 0; p.lastContextLabel = null; touch(p); }
+    if (p.kind === 'beaker') { p.mix = chem.emptyMix(); p.litmus = null; p.level = p.surge = p.revealAt = 0; p.lastContextLabel = null; touch(p); }
     if (p.kind === 'litmus') { p.result = null; p.parts.paper?.material.color.set('#a78bc4'); }
-    showRemaining(p);
+    p.fill = undefined;
   }
   if (log) logContext('전체 초기화', 'all');
 }
-function showRemaining(p) {
-  if (p.remaining === undefined || !p.parts.liquid) return;
-  const k = p.remaining / (p.kind === 'bottle' ? BOTTLE_ML : DROPPER_ML);
-  p.parts.liquid.visible = k > 0;
-  p.parts.liquid.scale.y = Math.max(0.001, k);
+// 병·스포이트 안의 남은 양이 부드럽게 줄어듭니다.
+function updateRemaining(dt) {
+  for (const p of props) {
+    if (p.remaining === undefined || !p.parts.liquid) continue;
+    const want = p.remaining / (p.kind === 'bottle' ? BOTTLE_ML : DROPPER_ML);
+    p.fill = p.fill === undefined ? want : p.fill + (want - p.fill) * Math.min(1, dt * 6);
+    p.parts.liquid.visible = p.fill > 0.004;
+    p.parts.liquid.scale.y = Math.max(0.001, p.fill);
+  }
 }
 // 내용물이 바뀐 비커의 계산값을 새로 적습니다.
 function touch(b) {
@@ -131,24 +139,27 @@ const targets = () => [...world.aim, ...props.filter((p) => p !== held).map((p) 
 
 function placeCamera() {
   camera.position.set(player.x, L.PLAYER.eye, player.z);
+  if (push.w > 0) {
+    const d = camera.position.distanceTo(push.at), go = Math.max(0, Math.min(0.38 * d, d - 0.45));
+    camera.position.lerp(push.at, (go / d) * smooth(push.w));
+  }
   camera.rotation.set(player.pitch, player.yaw, 0);
   camera.updateMatrixWorld(true);
 }
 const centerOf = (p) => p.group.position.clone().add(V(0, KIND[p.kind].hit[1] / 2, 0));
 
+const aimEuler = new THREE.Euler(0, 0, 0, 'YXZ');
 function findHit() {
-  placeCamera();
-  const list = targets(), origin = camera.position.clone(), forward = camera.getWorldDirection(V());
+  // 카메라가 다가간 동안에도 조준은 원래 눈 위치에서 합니다
+  const list = targets(), origin = V(player.x, L.PLAYER.eye, player.z), forward = V(0, 0, -1).applyEuler(aimEuler.set(player.pitch, player.yaw, 0));
   ray.set(origin, forward);
   const first = ray.intersectObjects(list, false)[0] || null;
   const wants = (p) => (held ? p.kind === 'beaker' : true);
   const type = first?.object.userData.type;
   if (type === 'door' || (type === 'prop' && wants(first.object.userData.prop))) return first;
   // 조준 보정: 조금 빗나가도 가장 가까운 물건을 잡되, 가려져 있으면 제외
-  const limit = held ? 0.045 : 0.075;
-  const near = props.filter((p) => p !== held && wants(p))
-    .map((p) => { const dir = centerOf(p).sub(origin); return { p, d: dir.length(), a: dir.angleTo(forward), dir: dir.normalize() }; })
-    .filter((c) => c.d < L.REACH && c.a < limit).sort((a, b) => a.a - b.a);
+  const near = assistOrder(props.filter((p) => p !== held && wants(p))
+    .map((p) => { const dir = centerOf(p).sub(origin); return { p, dist: dir.length(), angle: dir.angleTo(forward), dir: dir.normalize() }; }), !!held, L.REACH);
   for (const c of near) {
     ray.set(origin, c.dir);
     const h = ray.intersectObjects(list, false)[0];
@@ -173,12 +184,12 @@ function findContext() {
   if (!hit) return none;
   const u = hit.object.userData, prop = u.prop;
   const make = (label, targetId, name, run, extra) => ({ label, targetId, name, enabled: !!run, run, ...extra });
-  if (u.type === 'door') return make(door.open ? '닫기' : '열기', 'door', L.roomOf(player.x) === 'lab' ? '준비실 문' : '실험실 문', toggleDoor);
+  if (u.type === 'door') return make(door.open ? '문 닫기' : '문 열기', 'door', L.roomOf(player.x) === 'lab' ? '준비실' : '실험실', toggleDoor);
 
   if (!held) {
     if (!prop) return u.type === 'fixture' ? { ...none, name: L.FIXTURES.find((f) => f.id === u.id).name } : none;
-    if (prop.kind === 'beaker' && prop.placedOn === 'sink' && prop.volume > 0) return make('비우기/씻기', prop.id, prop.name, () => wash(prop));
-    return make('집기', prop.id, prop.name, () => pick(prop));
+    if (prop.kind === 'beaker' && prop.placedOn === 'sink' && prop.volume > 0) return make('씻기', prop.id, prop.name, () => wash(prop));
+    return make('집기', prop.id, prop.call, () => pick(prop));
   }
   if (prop?.kind === 'beaker') {
     const full = BEAKER_ML - prop.volume < 0.01, ok = (label, run) => make(label, prop.id, prop.name, run);
@@ -190,7 +201,7 @@ function findContext() {
     if (held.kind === 'litmus' && !held.result && prop.volume > 0) return ok('담그기', () => dip(prop));
     if (held.kind === 'beaker' && held.volume > 0) return full ? ok('가득 찼어요') : ok('붓기', () => pour(prop));
   }
-  if (held.kind === 'beaker' && held.volume > 0 && (u.id === 'sink' || prop?.placedOn === 'sink')) return make('비우기/씻기', 'sink', '싱크대', () => wash(held));
+  if (held.kind === 'beaker' && held.volume > 0 && (u.id === 'sink' || prop?.placedOn === 'sink')) return make('씻기', 'sink', '싱크대', () => wash(held));
   const surface = surfaceAt(hit);
   if (!surface) return none;
   const others = props.filter((p) => p !== held && p.placedOn === surface.id).map((p) => ({ x: p.group.position.x, z: p.group.position.z, r: p.r }));
@@ -199,6 +210,8 @@ function findContext() {
 }
 
 function interact() {
+  // 닿기 전에 또 누르면 한 번만 기억했다가 닿은 뒤에 합니다
+  if (anim && !anim.hit) { queued = true; return true; }
   const c = findContext();
   if (!c.enabled) return false;
   logContext(c.label, c.targetId);
@@ -226,41 +239,55 @@ function place(surface, spot) {
   held = null; anim = null; stream.hide();
   setPlaced(p, surface, spot.x, spot.z, facing(surface));
 }
-function pour(b) {
-  const color = held.kind === 'beaker' ? held.color : SOLUTIONS[held.id].tint;
-  if (held.kind === 'beaker') {
-    chem.transfer(held.mix, b.mix, chem.pourAmount(POUR_ML, held.volume, b.volume));
-    held.litmus = null; touch(held);
-  } else {
-    const ml = chem.pourAmount(POUR_ML, held.remaining, b.volume);
-    held.remaining -= ml;
-    chem.addTo(b.mix, 'components', held.id, ml);
-    showRemaining(held);
-  }
+// 계산은 물줄기·방울이 닿는 순간(commit)에 합니다. 결과가 원인보다 먼저 보이지 않게 하려는 것입니다.
+function act(type, b, color, commit) {
+  const again = anim?.type === type && anim.b === b;
+  anim = { type, b, color, commit, t: again ? resumeAt(type, anim.t) : 0, hit: false, tipY: null, nextWave: 0 };
+  push.at.copy(b === held ? V(TAP.x, TAP.floor + 0.05, TAP.z) : centerOf(b));
+  push.cancelled = false;
+}
+function changed(b) {
   b.litmus = null; touch(b);
-  anim = { type: 'pour', t: 0, dur: 1.0, b, color };
+  b.revealAt = clock + CARD_DELAY_S;
+}
+function pour(b) {
+  const from = held;
+  act('pour', b, from.kind === 'beaker' ? from.color : SOLUTIONS[from.id].tint, () => {
+    const before = chem.fizzOf(b.mix);
+    if (from.kind === 'beaker') {
+      chem.transfer(from.mix, b.mix, chem.pourAmount(POUR_ML, from.volume, b.volume));
+      changed(from);
+    } else {
+      const ml = chem.pourAmount(POUR_ML, from.remaining, b.volume);
+      from.remaining -= ml;
+      chem.addTo(b.mix, 'components', from.id, ml);
+    }
+    changed(b);
+    if (chem.fizzOf(b.mix) > before) b.surge = 1;
+  });
 }
 function drip(b) {
-  const ml = chem.pourAmount(DROP_ML, held.remaining, b.volume);
-  held.remaining -= ml;
-  chem.addTo(b.mix, 'indicators', held.id, ml);
-  b.litmus = null; touch(b); showRemaining(held);
-  anim = { type: 'drip', t: 0, dur: 0.9, b, color: INDICATORS[held.id].tint };
+  const from = held;
+  act('drip', b, INDICATORS[from.id].tint, () => {
+    const ml = chem.pourAmount(DROP_ML, from.remaining, b.volume);
+    from.remaining -= ml;
+    chem.addTo(b.mix, 'indicators', from.id, ml);
+    changed(b);
+  });
 }
 function dip(b) {
-  b.litmus = held.result = chem.litmusResult(b.pH);
-  anim = { type: 'dip', t: 0, dur: 1.1, b };
+  const paper = held;
+  act('dip', b, null, () => { b.litmus = paper.result = chem.litmusResult(b.pH); b.revealAt = clock + CARD_DELAY_S; });
 }
 function wash(b) {
-  b.mix = chem.emptyMix(); b.litmus = null; touch(b);
-  anim = { type: 'wash', t: 0, dur: 1.3, b };
+  act('wash', b, '#bfe3f0', () => { b.mix = chem.emptyMix(); changed(b); });
 }
 
 // ── 매 프레임 ────────────────────────────────────────────
-const smooth = (t) => t * t * (3 - 2 * t);
 function stepWorld(dt) {
   const mv = controls.move();
   if (mv.x || mv.y) {
+    push.cancelled = true;
     const s = L.PLAYER.speed * dt, sin = Math.sin(player.yaw), cos = Math.cos(player.yaw);
     player.x += (mv.x * cos - mv.y * sin) * s;
     player.z += (-mv.x * sin - mv.y * cos) * s;
@@ -274,11 +301,33 @@ function stepWorld(dt) {
 }
 
 const base = V(), goal = V(), q1 = new THREE.Quaternion(), q2 = new THREE.Quaternion(), e1 = new THREE.Euler(0, 0, 0, 'YXZ');
-function updateHeld(dt) {
-  if (anim) { anim.t += dt / anim.dur; if (anim.t >= 1) { anim = null; stream.hide(); } }
-  if (anim?.type === 'wash') {
-    stream.pour(TAP.x, TAP.top, TAP.floor, TAP.z, '#bfe3f0', 0.009);
+const surfaceY = (b) => b.group.position.y + INNER.bottom + b.level;
+// 연출 시간을 진행하고, 닿는 순간 계산을 반영합니다.
+function updateAction(dt) {
+  const show = anim && !push.cancelled && !calm.matches && anim.t < 0.9 && anim.b !== held;
+  push.w = Math.max(0, Math.min(1, push.w + (show ? dt / 0.3 : -dt / (push.cancelled ? 0.1 : 0.32))));
+  if (!anim) return;
+  anim.t += dt;
+  const a = anim, s = actionAt(a.type, a.t), at = a.b.group.position;
+  stream.hide(); a.tipY = null;
+  const washing = a.type === 'wash', x = washing ? TAP.x : at.x, z = washing ? TAP.z : at.z;
+  const top = washing ? TAP.top : at.y + (a.type === 'drip' ? 0.15 : 0.16), bottom = washing ? TAP.floor : surfaceY(a.b);
+  if (a.type !== 'dip' && s.falling) {
+    a.tipY = top - (top - bottom) * s.tip;
+    if (a.type === 'drip') stream.drip(x, a.tipY, z, a.color);
+    else stream.pour(x, top, a.tipY, z, a.color, clock, washing ? 0.009 : 0.0045);
   }
+  if (s.contact && !a.hit) {
+    a.hit = true; a.commit();
+    if (!washing) impact.hit(x, bottom, z, a.color || a.b.color, a.type === 'dip' ? 0.3 : a.type === 'drip' ? 0.75 : 1, a.b.color);
+    a.nextWave = a.t + 0.2;
+    if (queued) { queued = false; interact(); if (anim !== a) return; }
+  } else if (a.type === 'pour' && s.falling && a.hit && a.t > a.nextWave) {
+    impact.hit(x, bottom, z, a.color, 0.8); a.nextWave = a.t + 0.2;
+  }
+  if (s.done) anim = null;
+}
+function updateHeld() {
   if (!held) return;
   // 평소 위치: 눈 가까이에 작게 두어 가구에 파묻히지 않게 합니다
   const D = 0.3, halfH = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * D, halfW = halfH * camera.aspect;
@@ -288,29 +337,24 @@ function updateHeld(dt) {
   camera.localToWorld(base);
   let k = 0;
   if (anim) {
-    const t = anim.t;
-    k = smooth(Math.min(1, Math.min(t, 1 - t) / 0.28));
+    k = actionAt(anim.type, anim.t).reach;
     const right = V(Math.cos(player.yaw), 0, -Math.sin(player.yaw)), at = anim.b.group.position;
-    const liquidTop = at.y + INNER.bottom + anim.b.level;
     let tilt = 0;
     if (anim.type === 'pour') {
       const h = held.kind === 'beaker' ? 0.11 : 0.15, edge = held.kind === 'beaker' ? 0.041 : 0.016;
       tilt = 1.85;
       goal.copy(at).addScaledVector(right, h * Math.sin(tilt) + edge * Math.cos(tilt)); goal.y += 0.21;
-      if (k > 0.95) stream.pour(at.x, at.y + 0.16, liquidTop, at.z, anim.color); else stream.hide();
     } else if (anim.type === 'drip') {
       goal.copy(at); goal.y += 0.15;
-      const f = (t - 0.35) / 0.3;
-      if (f > 0 && f < 1) stream.drip(at.x, goal.y - (goal.y - liquidTop) * f * f, at.z, anim.color); else stream.hide();
     } else if (anim.type === 'dip') {
       goal.copy(at); goal.y += 0.085;
-      if (t > 0.45) paintLitmus(held);
     } else if (anim.b === held) {
       goal.set(TAP.x, TAP.floor + 0.01, TAP.z);
     } else k = 0;
     q2.setFromEuler(e1.set(anim.type === 'dip' ? 1.45 : 0, player.yaw, tilt));
     base.lerp(goal, k); q1.slerp(q2, k);
-  } else if (held.kind === 'litmus') paintLitmus(held);
+  }
+  if (held.kind === 'litmus') paintLitmus(held);
   held.group.position.copy(base); held.group.quaternion.copy(q1);
   held.group.scale.setScalar(0.62 + 0.38 * k);
 }
@@ -325,14 +369,27 @@ function updateBeakers(dt) {
     b.liquid.scale.y = Math.max(0.0005, b.level);
     b.shown ||= new THREE.Color(b.color);
     b.shown.lerp(new THREE.Color(b.color), b.level < 0.002 ? 1 : Math.min(1, dt * 5));
-    b.liquid.material.color.copy(b.shown);
-    b.bubbles.update(clock, chem.fizzOf(b.mix), INNER.bottom, INNER.bottom + b.level);
+    b.liquid.material.color.copy(b.shown); b.liquid.material.emissive.copy(b.shown);
+    b.surge = Math.max(0, b.surge - dt / 1.1);
+    b.bubbles.update(clock, chem.fizzOf(b.mix), INNER.bottom, INNER.bottom + b.level, b.surge);
   }
 }
 
 const ring = new THREE.Mesh(new THREE.RingGeometry(0.8, 1, 32).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#1f7a63', transparent: true, opacity: 0.8, depthWrite: false }));
-ring.visible = false;
+ring.visible = false; ring.renderOrder = 1;
 scene.add(ring);
+const RING = { place: new THREE.Color('#0f7a5c'), aim: new THREE.Color('#ffb21a') };
+// 조준한 물건의 유리 윤곽·뚜껑을 노랗게 밝힙니다. 액체 색은 건드리지 않습니다.
+let lit = null;
+function highlight(p) {
+  if (p === lit) return;
+  for (const [q, on] of [[lit, 0], [p, 1]]) {
+    if (!q) continue;
+    if (q.parts.glass) q.parts.glass.material.userData.glow.value = on;
+    for (const k of ['cap', 'rubber', 'paper']) q.parts[k]?.material.emissive.set(on ? '#5a3500' : '#000000');
+  }
+  lit = p;
+}
 
 // ── HUD ─────────────────────────────────────────────────
 const setText = (el, text) => { if (el.textContent !== text) el.textContent = text; };
@@ -349,24 +406,32 @@ function updateHud() {
   const c = findContext();
   $('act').hidden = !c.label;
   $('act').disabled = !c.enabled;
-  setText($('act'), c.label || '');
-  setText($('aim-name'), c.name || '');
+  setText($('act-label'), c.label || '');
+  setText($('act-name'), c.label ? c.name : '');
   $('cross').className = c.enabled ? 'on' : '';
-  ring.visible = !!c.spot;
-  if (c.spot) { ring.position.set(c.spot.x, c.spot.y + 0.003, c.spot.z); ring.scale.setScalar(held.r); }
+  const aimed = c.enabled ? props.find((p) => p.id === c.targetId && p !== held) : null, mark = c.spot || aimed?.group.position;
+  highlight(aimed || null);
+  ring.visible = !!mark;
+  if (mark) {
+    ring.position.set(mark.x, mark.y + 0.003, mark.z); ring.scale.setScalar(c.spot ? held.r : aimed.r * 1.25);
+    ring.material.color.copy(c.spot ? RING.place : RING.aim);
+  }
 
   $('held').hidden = !held;
-  if (held) setText($('held'), `${held.name}${held.remaining !== undefined ? ` · ${ml(held.remaining)} 남음` : held.result ? ` · ${LITMUS[held.result][0]}` : ''}`);
+  if (held) setText($('held'), `${held.call}${held.remaining !== undefined ? ` · ${ml(held.remaining)} 남음` : held.result ? ` · ${LITMUS[held.result][0]}` : ''}`);
 
   const b = cardBeaker(c.targetId);
   $('card').hidden = !b;
   if (!b) return;
+  // 색이 번지는 동안에는 예전 카드를 두고, 답(pH)은 마지막에 보여 줍니다
+  if (clock < b.revealAt && b.cardHtml) { if (cardHtml !== b.cardHtml) $('card').innerHTML = cardHtml = b.cardHtml; return; }
   const list = (o, table) => Object.entries(o).map(([id, v]) => `${table[id].short || table[id].name} ${ml(v)}`).join(', ');
   const html = b.volume <= 0 ? `<b>${b.name}</b><div class="muted">비었음</div>` : `<b>${b.name} · ${ml(b.volume)}</b>
     <div class="row"><span class="swatch" style="background:${b.color}"></span><span><span class="ph">pH ${b.pH.toFixed(1)}</span> ${chem.natureOf(b.pH)}</span></div>
     <div>${list(b.mix.components, SOLUTIONS) || '용액 없음'}</div>
     <div class="muted">${Object.keys(b.mix.indicators).length ? `지시약: ${list(b.mix.indicators, INDICATORS)}` : '지시약을 넣어 보세요'}</div>
     ${b.litmus ? `<div>리트머스: ${LITMUS[b.litmus][0]}</div>` : ''}${b.mix.gas > 0 ? '<div>이산화 탄소 거품이 나와요</div>' : ''}`;
+  b.cardHtml = html;
   if (html !== cardHtml) $('card').innerHTML = cardHtml = html;
 }
 function setMode(next) {
@@ -382,7 +447,7 @@ function hideHint() { if (!hintVisible) return; hintVisible = false; clearTimeou
 // ── 시작 ────────────────────────────────────────────────
 const controls = createControls({
   canvas, stick: $('stick'), knob: $('knob'), onAny: hideHint, onInteract: interact,
-  onLook(dx, dy) { player.yaw -= dx; player.pitch = Math.max(-1.35, Math.min(1.2, player.pitch - dy)); },
+  onLook(dx, dy) { push.cancelled = true; player.yaw -= dx; player.pitch = Math.max(-1.35, Math.min(1.2, player.pitch - dy)); },
 });
 for (const [id, run] of [['act', interact], ['reset', () => reset()], ['mode-free', () => setMode('free')], ['mode-tips', () => setMode('tips')]]) {
   $(id).addEventListener('click', () => { hideHint(); run(); });
@@ -390,7 +455,7 @@ for (const [id, run] of [['act', interact], ['reset', () => reset()], ['mode-fre
 function resize() {
   const w = innerWidth, h = innerHeight;
   renderer.setSize(w, h, false);
-  camera.aspect = w / h; camera.fov = w < h ? 76 : 62;
+  camera.aspect = w / h; camera.fov = w < h ? 70 : 62;
   camera.updateProjectionMatrix();
 }
 addEventListener('resize', resize);
@@ -401,9 +466,12 @@ function update(dt) {
   clock += dt;
   for (let left = dt; left > 1e-6; left -= 0.03) stepWorld(Math.min(0.03, left));
   world.setDoor(door.angle);
+  updateAction(dt);
   placeCamera();
-  updateHeld(dt);
+  updateHeld();
   updateBeakers(dt);
+  updateRemaining(dt);
+  impact.update(dt, anim && anim.type !== 'wash' ? surfaceY(anim.b) : undefined);
   updateHud();
 }
 let last = performance.now();
@@ -416,7 +484,7 @@ function frame(now) {
 update(0);
 renderer.render(scene, camera);
 $('loading').remove();
-setText($('hint'), small ? '왼쪽 원을 밀어 걷기 · 화면을 끌어 둘러보기\n오른쪽 큰 버튼으로 열기·집기·붓기' : 'WASD·방향키로 걷기 · 화면을 끌어 둘러보기\nE 키나 오른쪽 버튼으로 열기·집기·붓기');
+setText($('hint'), small ? '화면을 끌어 조준하고 초록 버튼을 누르세요' : '화면을 끌어 조준 · E 키로 집기·붓기 · WASD로 걷기');
 $('hint').classList.add('show');
 hintVisible = true;
 hintTimer = setTimeout(hideHint, 4000);
@@ -430,7 +498,7 @@ const where = (p) => {
   return { room: L.roomOf(at.x), x: round(at.x), z: round(at.z), placedOn: p === held ? 'held' : p.placedOn };
 };
 window.__LAB__ = {
-  ready: true, version: '0.1.0',
+  ready: true, version: '0.2.0',
   getState() {
     const c = findContext();
     return {
@@ -442,9 +510,13 @@ window.__LAB__ = {
       beakers: beakers.map((b) => ({
         id: b.id, ...where(b), volumeMl: round(b.volume), pH: round(b.pH), colorHex: b.color,
         components: mlList(b.mix.components), indicators: mlList(b.mix.indicators),
+        shown: { levelMl: round(Math.max(0, (b.level - 0.004) / (INNER.top - INNER.bottom)) * BEAKER_ML, 2), colorHex: `#${(b.shown || new THREE.Color(b.color)).getHexString()}` },
         litmus: b.litmus, fizz: round(chem.fizzOf(b.mix)), lastContextLabel: b.lastContextLabel,
       })),
       context: { label: c.label, targetId: c.targetId, enabled: c.enabled },
+      // 연출: hit이 false면 아직 닿기 전. tipY·surfaceY는 물줄기 끝과 수면의 높이
+      action: anim && { type: anim.type, t: round(anim.t), hit: anim.hit, tipY: anim.tipY === null ? null : round(anim.tipY, 4), surfaceY: round(surfaceY(anim.b), 4) },
+      cameraPush: round(push.w),
       contextLog: contextLog.map((e) => ({ ...e })),
       models: { ...models.status },
       hintVisible, tipsOpen: mode === 'tips', mode,

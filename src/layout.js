@@ -6,8 +6,10 @@ export const ROOMS = {
 export const WALL_H = 2.8;
 export const WALL_X = 4.075; // 두 방 사이 벽 가운데
 export const DOOR = { hingeX: WALL_X, hingeZ: -0.45, width: 0.9, height: 2.1, openAngle: 1.85 };
-export const PLAYER = { radius: 0.24, eye: 1.5, speed: 2.3, start: { x: -3.1, z: 0.2, yaw: -Math.PI / 2, pitch: -0.12 } };
+// 시작: 실험대 1의 동쪽 끝에서 식초를 조준하고, 그 너머로 칠판의 색깔표가 보입니다.
+export const PLAYER = { radius: 0.24, eye: 1.5, speed: 2.3, start: { x: 1, z: -0.95, yaw: 1.4464, pitch: -0.471 } };
 export const REACH = 2.2;
+export const BOARD_Z = -1.2; // 칠판 가운데
 export const SHELF_TIERS = [0.1, 0.55, 1.0, 1.4];
 
 export const FIXTURES = [
@@ -32,7 +34,7 @@ export const WALLS = [
   { minX: prep.minX, maxX: prep.maxX + T, minZ: prep.maxZ, maxZ: prep.maxZ + T },
   { minX: prep.maxX, maxX: prep.maxX + T, minZ: prep.minZ, maxZ: prep.maxZ },
 ];
-const FURNITURE = FIXTURES.map((f) => (f.slot === 'lab_table' ? box(f.x, f.z, 2.4, 1) : f.slot === 'sink_unit' ? box(f.x, f.z, 1.6, 0.7) : box(f.x, f.z, 0.45, 2)));
+export const FURNITURE = FIXTURES.map((f) => (f.slot === 'lab_table' ? box(f.x, f.z, 2.4, 1) : f.slot === 'sink_unit' ? box(f.x, f.z, 1.6, 0.7) : box(f.x, f.z, 0.45, 2)));
 export const COLLIDERS = [...WALLS, ...FURNITURE];
 
 // 물건을 놓을 수 있는 면
@@ -80,6 +82,13 @@ export function resolve(x, z, doorAngle, r = PLAYER.radius) {
     if (!moved) break;
   }
   return { x, z };
+}
+
+// 처음 놓이는 자리. 실험대는 x·z를 직접, 선반은 칸 가운데에서의 좌우 거리(u)로 적습니다.
+export function startSpot(def) {
+  const s = SURFACES.find((q) => q.id === def.surface);
+  if (def.x !== undefined) return { surface: s, x: def.x, z: def.z, rot: Math.PI / 2 };
+  return { surface: s, x: s.minX + (def.kind === 'beaker' || def.kind === 'litmus' ? 0.15 : 0.17), z: (s.minZ + s.maxZ) / 2 + def.u, rot: -Math.PI / 2 };
 }
 
 // 원하는 점에서 가장 가까운 빈자리. others: [{x, z, r}]

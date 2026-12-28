@@ -4,15 +4,34 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { SLOTS, enabledSlots, sizeOk } from './manifest.js';
 import { SHELF_TIERS } from './layout.js';
+import { textTexture, planarUV, woodTexture, steelTexture } from './textures.js';
+import { labelLines } from './feel.js';
 
 const std = (color, o = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.75, ...o });
 export const MAT = {
-  wood: std('#c79a66'), woodDark: std('#a87d4f'), laminate: std('#efe6d3', { roughness: 0.5 }), white: std('#f4f1ea'),
+  wood: std('#c79a66'), woodDark: std('#a87d4f'), laminate: std('#efe6d3', { roughness: 0.5, name: 'plastic' }), white: std('#f4f1ea'),
   mint: std('#9ccdbd'), metal: std('#b9c0c4', { roughness: 0.35, metalness: 0.6 }), plastic: std('#4d5a63'),
-  ceramic: std('#f7f8f6', { roughness: 0.3 }), rubber: std('#c2533f'), dark: std('#5d6b70'), paper: std('#a78bc4'),
-  glass: std('#d8eff5', { transparent: true, opacity: 0.17, roughness: 0.08, depthWrite: false, side: THREE.DoubleSide }),
+  ceramic: std('#f7f8f6', { roughness: 0.3, name: 'ceramic' }), rubber: std('#c2533f', { name: 'rubber' }), dark: std('#5d6b70'), paper: std('#a78bc4'),
+  glass: std('#d8eff5', { name: 'glass' }), // create()가 glassMaterial로 바꿉니다
   mark: new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.85 }),
 };
+
+// 유리: 비스듬히 보이는 가장자리를 진하게 해 윤곽을 만들고, 창이 비친 듯한 흰 줄을 넣습니다.
+// uGlow가 1이면 윤곽이 노란색으로 빛납니다(조준 표시).
+function glassMaterial() {
+  const m = std('#d8eff5', { name: 'glass', transparent: true, opacity: 0.13, roughness: 0.08, depthWrite: false, side: THREE.DoubleSide });
+  m.userData.glow = { value: 0 };
+  m.onBeforeCompile = (s) => {
+    s.uniforms.uGlow = m.userData.glow;
+    s.fragmentShader = s.fragmentShader.replace('void main() {', 'uniform float uGlow;\nvoid main() {').replace('#include <opaque_fragment>', `#include <opaque_fragment>
+      float rim = pow(1.0 - abs(dot(normalize(vViewPosition), normal)), 1.5);
+      float shine = smoothstep(0.1, 0.02, abs(normal.x + 0.52)) + 0.5 * smoothstep(0.05, 0.01, abs(normal.x - 0.7));
+      vec3 edge = mix(vec3(0.03, 0.10, 0.14), vec3(1.0, 0.56, 0.04), uGlow);
+      gl_FragColor.rgb = mix(mix(gl_FragColor.rgb, vec3(1.0), shine * 0.8), edge, rim);
+      gl_FragColor.a = clamp(gl_FragColor.a + shine * 0.3 + rim * (0.72 + 0.25 * uGlow), 0.0, 1.0);`);
+  };
+  return m;
+}
 
 const mesh = (geo, mat, x = 0, y = 0, z = 0) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); return m; };
 // 바닥 높이 y를 기준으로 놓는 상자
@@ -88,6 +107,23 @@ const FALLBACK = {
   },
 };
 
+// 슬롯의 재질 이름별로 무늬를 입힙니다. 새 메시는 만들지 않습니다.
+const PARTS = ['liquid', 'cap', 'paper', 'rubber'];
+let skins = null;
+function skin(slot, root) {
+  skins ||= {
+    lab_table: { plastic: [std('#ffffff', { map: woodTexture(), roughness: 0.62 }), 1.1] },
+    sink_unit: { ceramic: [std('#ffffff', { map: steelTexture(), roughness: 0.4, metalness: 0.12 }), 0.5], plastic: [std('#c4cbc6', { roughness: 0.55 }), 1] },
+  };
+  root.traverse((o) => {
+    const hit = o.isMesh && skins[slot]?.[(o.material.name || '').split('.')[0]];
+    if (!hit) return;
+    o.material = hit[0];
+    planarUV(o.geometry, hit[1], hit[1], o.position);
+  });
+  return root;
+}
+
 export async function loadModels(base) {
   const templates = {}, status = Object.fromEntries(Object.keys(SLOTS).map((s) => [s, 'fallback']));
   let list = [];
@@ -105,22 +141,23 @@ export async function loadModels(base) {
       if (!sizeOk(slot, size)) throw new Error(`크기가 계약과 다름 (${size.map((v) => v.toFixed(3)).join(' × ')} m)`);
       scene.traverse((o) => {
         if (!o.isMesh) return;
-        for (const m of [o.material].flat()) if (/^glass/.test(m.name)) { m.transparent = true; m.depthWrite = false; o.renderOrder = 3; }
+        if (/^glass/.test(o.material.name)) o.renderOrder = 3;
       });
-      templates[slot] = scene;
+      templates[slot] = skin(slot, scene);
       status[slot] = 'glb';
     } catch (e) { console.warn(`${file}을 쓰지 못해 기본 모양으로 돌아갑니다:`, e.message); }
   }));
   return {
     status,
-    // 재질 이름이 liquid·cap·paper인 부분은 물건마다 색이 달라 복제합니다.
+    // 재질 이름이 PARTS에 있는 부분은 물건마다 색이나 조준 표시가 달라 재질을 따로 둡니다.
     create(slot, colors = {}) {
-      const root = templates[slot] ? templates[slot].clone(true) : FALLBACK[slot]();
+      const root = templates[slot] ? templates[slot].clone(true) : skin(slot, FALLBACK[slot]());
       const parts = {};
       root.traverse((o) => {
         if (!o.isMesh) return;
         const key = (o.material.name || '').split('.')[0];
-        if (['liquid', 'cap', 'paper'].includes(key)) {
+        if (key === 'glass') { parts.glass = o; o.material = glassMaterial(); }
+        else if (PARTS.includes(key)) {
           parts[key] = o;
           o.material = o.material.clone();
           if (colors[key]) o.material.color.set(colors[key]);
@@ -131,29 +168,21 @@ export async function loadModels(base) {
   };
 }
 
-export function textTexture(w, h, draw) {
-  const c = document.createElement('canvas');
-  c.width = w; c.height = h;
-  draw(c.getContext('2d'), w, h);
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = 4;
-  return t;
-}
 export const FONT = '"Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR","Noto Sans CJK KR",sans-serif';
 
-// 병·스포이트 받침에 감는 이름표
-export function labelMesh(text, color, { r, h, y, arc = 2.6, w = 512 }) {
-  const ph = Math.round((w * h) / (r * arc));
+// 병·스포이트 받침에 감는 이름표. 종이는 옆면까지 감고(206°), 글자는 앞에서 보이는 폭 안에만 씁니다.
+export function labelMesh(text, color, { r, h, y, arc = 3.6, w = 512 }) {
+  const ph = Math.round((w * h) / (r * arc)), lines = labelLines(text), room = (w * 1.4) / arc;
   const map = textTexture(w, ph, (g) => {
     g.fillStyle = '#fffdf6'; g.fillRect(0, 0, w, ph);
-    g.fillStyle = color; g.fillRect(0, 0, w, ph * 0.13); g.fillRect(0, ph * 0.87, w, ph * 0.13);
-    g.fillStyle = '#26343a'; g.textAlign = 'center'; g.textBaseline = 'middle';
-    let size = ph * 0.46;
-    do { g.font = `700 ${size}px ${FONT}`; size *= 0.94; } while (g.measureText(text).width > w * 0.8);
-    g.fillText(text, w / 2, ph * 0.52);
+    g.fillStyle = color; g.fillRect(0, 0, w, ph * 0.1); g.fillRect(0, ph * 0.9, w, ph * 0.1);
+    g.fillStyle = '#17252b'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    let size = ph * (lines.length > 1 ? 0.4 : 0.56);
+    const fits = () => { g.font = `800 ${size}px ${FONT}`; return lines.every((t) => g.measureText(t).width <= room); };
+    while (!fits()) size *= 0.95;
+    lines.forEach((t, i) => g.fillText(t, w / 2, ph * 0.52 + (i - (lines.length - 1) / 2) * size * 0.98));
   });
-  const m = mesh(new THREE.CylinderGeometry(r, r, h, 24, 1, true, -arc / 2, arc), new THREE.MeshStandardMaterial({ map, roughness: 0.8 }), 0, y);
+  const m = mesh(new THREE.CylinderGeometry(r, r, h, 28, 1, true, -arc / 2, arc), new THREE.MeshStandardMaterial({ map, roughness: 0.8 }), 0, y);
   m.renderOrder = 4;
   return m;
 }

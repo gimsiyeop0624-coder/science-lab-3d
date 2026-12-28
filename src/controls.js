@@ -1,4 +1,6 @@
 // 키보드·마우스 드래그·터치·조이스틱 입력을 한곳에 모읍니다.
+// 시선은 받은 만큼 바로 돌립니다(부드럽게 늦추지 않음).
+import { stickCurve } from './feel.js';
 export const LOOK = { mouse: 0.0042, touch: 0.0062 };
 const KEYS = { KeyW: [0, 1], ArrowUp: [0, 1], KeyS: [0, -1], ArrowDown: [0, -1], KeyA: [-1, 0], ArrowLeft: [-1, 0], KeyD: [1, 0], ArrowRight: [1, 0] };
 
@@ -57,8 +59,7 @@ export function createControls({ canvas, stick, knob, onLook, onInteract, onAny 
   return {
     // 오른쪽(x)·앞(y) 방향 -1..1
     move() {
-      let x = joy.x, y = joy.y;
-      if (Math.hypot(x, y) < 0.12) x = y = 0;
+      let { x, y } = stickCurve(joy.x, joy.y);
       for (const c of pressed) { x += KEYS[c][0]; y += KEYS[c][1]; }
       const d = Math.hypot(x, y);
       return d > 1 ? { x: x / d, y: y / d } : { x, y };
