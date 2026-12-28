@@ -28,6 +28,39 @@ export function createBubbles(radius) {
   };
 }
 
+// 비커 속 고체. ribbon은 반응하는 동안 거품에 떠오르고, powder는 바닥에 쌓입니다. count: 넣은 조각·스푼, left: 남은 몫 0..1
+export function createSolid(shape, color, radius) {
+  const ribbon = shape === 'ribbon', PER = ribbon ? 1 : 16, N = PER * (ribbon ? 12 : 4);
+  const geo = ribbon ? new THREE.BoxGeometry(0.024, 0.0012, 0.005) : new THREE.OctahedronGeometry(0.0034);
+  // 액체 뒤에 그려야 비커 옆에서도 보입니다
+  const mesh = new THREE.InstancedMesh(geo, new THREE.MeshStandardMaterial({ color, roughness: 0.55, transparent: true }), N);
+  mesh.renderOrder = 2; mesh.visible = false; mesh.frustumCulled = false;
+  const Q = new THREE.Quaternion(), E = new THREE.Euler(), P = new THREE.Vector3(), S = new THREE.Vector3();
+  let lift = 0;
+  return {
+    mesh,
+    update(t, dt, count, left, lively, bottom, top) {
+      mesh.visible = count > 0 && left > 0;
+      if (!mesh.visible) { lift = 0; return; }
+      lift += ((ribbon && lively ? 1 : 0) - lift) * Math.min(1, dt * 4);
+      const shown = Math.min(N, Math.ceil(count * PER));
+      for (let i = 0; i < N; i++) {
+        const a = i * 2.4 + (lively && ribbon ? t * 0.7 : 0), k = i < shown ? Math.sqrt(left) : 0;
+        if (ribbon) {
+          const r = Math.sqrt((i + 0.3) / 12) * (radius - 0.013), wob = lively ? Math.sin(t * 17 + i * 2) : 0;
+          P.set(Math.cos(a) * r, bottom + 0.002 + i * 0.0013 + lift * Math.max(0, top - bottom - 0.003) + wob * 0.0012, Math.sin(a) * r);
+          Q.setFromEuler(E.set(wob * 0.2, a * 1.7, 0.12 * Math.sin(i * 3) + wob * 0.15)); S.set(k, k > 0 ? 1 : 0, 0.5 * k + 0.5 * Math.min(1, k * 9));
+        } else {
+          const r = Math.sqrt((i + 0.5) / N) * radius * 0.85;
+          P.set(Math.cos(a) * r, bottom + 0.001 + ((i * 7) % 3) * 0.0012 * k, Math.sin(a) * r); Q.identity(); S.setScalar(k);
+        }
+        mesh.setMatrixAt(i, M.compose(P, Q, S));
+      }
+      mesh.instanceMatrix.needsUpdate = true;
+    },
+  };
+}
+
 export function createStream(scene) {
   const mat = new THREE.MeshStandardMaterial({ transparent: true, opacity: 0.85, roughness: 0.15 });
   const stream = new THREE.Mesh(new THREE.CylinderGeometry(1, 0.7, 1, 10), mat);

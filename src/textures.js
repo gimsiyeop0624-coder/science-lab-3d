@@ -73,25 +73,6 @@ export const steelTexture = () => tiled((g, w, h) => {
   }
 });
 
-// 창밖: 하늘·구름·산·나무·운동장
-export const skyTexture = () => textTexture(512, 320, (g, w, h) => {
-  const s = g.createLinearGradient(0, 0, 0, h * 0.7);
-  s.addColorStop(0, '#7fbde6'); s.addColorStop(1, '#d3e9f0');
-  g.fillStyle = s; g.fillRect(0, 0, w, h);
-  g.fillStyle = 'rgba(255,255,255,.8)';
-  for (const [x, y, r] of [[92, 74, 22], [120, 62, 30], [152, 76, 21], [342, 106, 17], [366, 96, 24], [394, 108, 16]]) { g.beginPath(); g.ellipse(x, y, r * 1.35, r * 0.8, 0, 0, 7); g.fill(); }
-  const hill = (color, y, a, f) => { g.fillStyle = color; g.beginPath(); g.moveTo(0, h); for (let x = 0; x <= w; x += 8) g.lineTo(x, y - Math.sin((x / w) * f + 1) * a); g.lineTo(w, h); g.fill(); };
-  hill('#8fb5b0', 196, 26, 7); hill('#79a578', 214, 14, 11);
-  const rnd = random(71);
-  for (let i = 0; i < 15; i++) {
-    const x = i * 36 + rnd() * 16, r = 13 + rnd() * 9;
-    g.fillStyle = '#7b5d41'; g.fillRect(x - 2, 226, 4, 16);
-    g.fillStyle = ['#4f8655', '#5d9560', '#47794f'][i % 3]; g.beginPath(); g.arc(x, 226 - r * 0.4, r, 0, 7); g.fill();
-  }
-  g.fillStyle = '#c9b488'; g.fillRect(0, 240, w, h);
-  g.strokeStyle = 'rgba(255,255,255,.8)'; g.lineWidth = 3; g.beginPath(); g.ellipse(w / 2, 292, 190, 28, 0, 0, 7); g.stroke();
-});
-
 // 위치에서 무늬 좌표를 만듭니다. GLB에 UV가 없어도 무늬 크기가 실제 길이(m)로 맞습니다.
 export function planarUV(geo, size, sizeV = size, offset = { x: 0, y: 0, z: 0 }) {
   const p = geo.attributes.position, n = geo.attributes.normal, uv = new Float32Array(p.count * 2);

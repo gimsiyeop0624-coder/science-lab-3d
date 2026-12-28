@@ -8,6 +8,8 @@ export const ACTIONS = {
   pour: { start: 0.3, hit: 0.42, stop: 0.95, end: 1.25 },
   drip: { start: 0.3, hit: 0.5, stop: 0.5, end: 1.25 },
   dip: { start: 0.28, hit: 0.42, stop: 0.8, end: 1.25 },
+  add: { start: 0.3, hit: 0.46, stop: 0.5, end: 1.25 }, // 고체 넣기
+  pass: { start: 0.3, hit: 0.7, stop: 1.15, end: 1.45 }, // 검출관에 기체 통과
   wash: { start: 0.3, hit: 0.4, stop: 1.05, end: 1.35 },
 };
 // 닿은 뒤 pH 카드가 바뀔 때까지. 색이 먼저 보이게 합니다.
@@ -46,4 +48,17 @@ export function labelLines(text) {
   if (text.includes(' ')) return text.split(' ');
   const half = Math.ceil(text.length / 2);
   return text.length >= 6 ? [text.slice(0, half), text.slice(half)] : [text];
+}
+
+// 카메라가 다가갔을 때(cam) 비커(target) 앞을 다른 물건이 가리는지. others: [{x, y, z, r}] 조준 상자의 가운데와 크기
+export function viewBlocked(cam, target, others) {
+  const to = (p) => { const x = p.x - cam.x, y = p.y - cam.y, z = p.z - cam.z, d = Math.hypot(x, y, z); return { x: x / d, y: y / d, z: z / d, d }; };
+  const t = to(target);
+  return others.some((o) => {
+    const q = to(o);
+    if (q.d > t.d - 0.08) return false; // 비커 옆이나 뒤
+    const angle = Math.acos(Math.max(-1, Math.min(1, q.x * t.x + q.y * t.y + q.z * t.z)));
+    // 가까운 물건일수록 화면을 크게 차지합니다. 비커 둘레(약 0.2 rad)에 걸치면 가린 것으로 봅니다
+    return angle - Math.atan(o.r / q.d) < 0.2;
+  });
 }

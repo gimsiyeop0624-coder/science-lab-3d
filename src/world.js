@@ -1,9 +1,10 @@
 // 두 방의 벽·창·칠판·가구·문. 조준용 상자(aim)도 함께 만듭니다.
 import * as THREE from 'three';
-import { ROOMS, WALLS, FURNITURE, BOARD_Z, WALL_H, DOOR, FIXTURES, FLOORS, SHELF_TIERS } from './layout.js';
+import { ROOMS, WALLS, FURNITURE, BOARD_Z, WALL_H, DOOR, FIXTURES, FLOORS, SHELF_TIERS, HEATER, WINDOWS } from './layout.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { MAT, box, FONT } from './models.js';
-import { textTexture, floorTexture, wainscotTexture, skyTexture, planarUV } from './textures.js';
+import { MAT, box, cyl, FONT } from './models.js';
+import { buildOutside } from './outside.js';
+import { textTexture, floorTexture, wainscotTexture, planarUV } from './textures.js';
 import { indicatorColor } from './chem.js';
 
 // 조준용 상자는 삼각형 대신 상자 수식으로 판정합니다. 조준선이 삼각형 이음매를 지나면 빠져나가기 때문입니다.
@@ -75,18 +76,18 @@ const signTexture = (text) => textTexture(512, 160, (g, w, h) => {
 const boardTexture = () => textTexture(1024, 420, (g, w, h) => {
   g.fillStyle = '#2b5547'; g.fillRect(0, 0, w, h);
   g.fillStyle = '#f3f3e6'; g.textAlign = 'center'; g.textBaseline = 'middle';
-  g.font = `700 46px ${FONT}`; g.fillText('어떤 색이 될까? 먼저 예상해 보세요', w / 2, 40);
+  g.font = `700 44px ${FONT}`; g.fillText('어떤 색이 될까? 먼저 예상해 보세요', w / 2, 38);
   const X = 168, STEP = 58, cells = (id, y, size) => { for (let pH = 1; pH <= 13; pH++) { g.fillStyle = indicatorColor(id, pH); g.fillRect(X + (pH - 1) * STEP, y, STEP - 3, size); } };
   const name = (t, y) => { g.fillStyle = '#f3f3e6'; g.font = `700 38px ${FONT}`; g.fillText(t, 88, y); };
   g.font = `700 32px ${FONT}`;
   [['산성', 1, 5], ['중성', 6, 8], ['염기성', 9, 13]].forEach(([t, a, b]) => {
-    g.fillStyle = 'rgba(243,243,230,.16)'; g.fillRect(X + (a - 1) * STEP, 82, (b - a + 1) * STEP - 3, 46);
-    g.fillStyle = '#f3f3e6'; g.fillText(t, X + ((a + b - 1) / 2) * STEP, 106);
+    g.fillStyle = 'rgba(243,243,230,.16)'; g.fillRect(X + (a - 1) * STEP, 74, (b - a + 1) * STEP - 3, 44);
+    g.fillStyle = '#f3f3e6'; g.fillText(t, X + ((a + b - 1) / 2) * STEP, 97);
   });
-  // 주로 쓰는 양배추를 아래에 둡니다. 시작 화면에서는 칠판 위쪽이 화면 밖이거나 버튼에 가려집니다.
-  cells('btb', 142, 46); name('BTB', 166);
-  cells('cabbage', 202, 128); name('양배추', 266);
-  name('pH', 372); g.font = `700 42px ${FONT}`; for (let pH = 1; pH <= 13; pH++) g.fillText(pH, X + (pH - 0.5) * STEP, 372);
+  // 두 색 줄은 아래쪽에 둡니다. 폰 시작 화면에서는 칠판 위쪽이 화면 밖이거나 버튼에 가려집니다.
+  cells('btb', 186, 50); name('BTB', 212);
+  cells('cabbage', 246, 104); name('양배추', 299);
+  name('pH', 384); g.font = `700 42px ${FONT}`; for (let pH = 1; pH <= 13; pH++) g.fillText(pH, X + (pH - 0.5) * STEP, 384);
 });
 
 const posterTexture = () => textTexture(512, 700, (g, w, h) => {
@@ -97,7 +98,54 @@ const posterTexture = () => textTexture(512, 700, (g, w, h) => {
   ['맛보거나 냄새 맡지 않기', '보안경과 장갑 쓰기', '뛰지 않고 걷기', '쓴 비커는 바로 씻기', '끝나면 손 씻기'].forEach((t, i) => g.fillText(`${i + 1}. ${t}`, 40, 215 + i * 98));
 });
 
-export function buildWorld(scene, models, { shadows }) {
+// 삼발이와 세라믹판, 램프 몸통. 움직이지 않아 벽과 함께 합칩니다.
+function buildHeater(fixed) {
+  const { x, z, y } = HEATER, T = 0.9;
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.056, 0.004, 6, 24).rotateX(Math.PI / 2), MAT.metal);
+  ring.position.set(x, y - 0.01, z);
+  fixed.push(ring, box(HEATER.size, 0.006, HEATER.size, MAT.white, x, y - 0.006, z));
+  for (let i = 0; i < 3; i++) {
+    const a = Math.PI / 2 + (i * Math.PI * 2) / 3, leg = cyl(0.0035, 0.0035, y - T - 0.01, MAT.metal, x + Math.cos(a) * 0.062, T, z + Math.sin(a) * 0.062, 6);
+    fixed.push(leg);
+  }
+  fixed.push(cyl(0.024, 0.036, 0.022, flat('#8fbccb'), x, T + 0.018, z, 20), cyl(0.036, 0.033, 0.018, flat('#b79ad0'), x, T, z, 20), cyl(0.012, 0.012, 0.012, MAT.metal, x, T + 0.04, z, 14), cyl(0.004, 0.004, 0.012, MAT.white, x, T + 0.052, z, 8));
+}
+
+// 알코올램프의 뚜껑과 불꽃
+function createLamp(scene) {
+  const { x, z } = HEATER, T = 0.9, group = new THREE.Group();
+  const cap = cyl(0.012, 0.015, 0.03, MAT.plastic, 0, 0, 0, 16);
+  const drop = (r, h, color, opacity) => {
+    const m = new THREE.Mesh(new THREE.LatheGeometry([[0, 0], [0.75, 0.16], [1, 0.36], [0.62, 0.64], [0.2, 0.88], [0, 1]].map(([a, b]) => new THREE.Vector2(a * r, b * h)), 12), new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false }));
+    m.position.set(x, T + 0.06, z);
+    return m;
+  };
+  const outer = drop(0.013, 0.074, '#ff8a1f', 0.82), inner = drop(0.007, 0.045, '#fff0a8', 0.95);
+  inner.renderOrder = 1;
+  group.add(cap, outer, inner); scene.add(group);
+  let off = 1; // 1 = 뚜껑이 덮인 상태
+  return {
+    update(t, dt, lit) {
+      off = Math.max(0, Math.min(1, off + (lit ? -dt : dt) / 0.35));
+      const k = off * off * (3 - 2 * off);
+      cap.position.set(x + 0.11 * (1 - k), T + 0.015 + 0.037 * k + 0.05 * Math.sin(Math.PI * k), z);
+      outer.visible = inner.visible = lit && off < 0.4;
+      const f = 1 + 0.08 * Math.sin(t * 13) + 0.05 * Math.sin(t * 29);
+      outer.scale.set(1 / f, f, 1 / f); inner.scale.set(1, 1 + 0.1 * Math.sin(t * 17), 1);
+      outer.rotation.z = 0.05 * Math.sin(t * 7);
+    },
+  };
+}
+
+// 창 구멍을 남기고 북쪽 벽을 조각으로 나눕니다. 조준·충돌용 벽은 통짜 그대로입니다.
+function wallWithWindows(b, mat) {
+  const { xs, half, sill, top } = WINDOWS, d = b.maxZ - b.minZ, z = (b.minZ + b.maxZ) / 2, w = b.maxX - b.minX, x = (b.minX + b.maxX) / 2;
+  const out = [box(w, sill, d, mat, x, 0, z), box(w, WALL_H - top, d, mat, x, top, z)], edges = [b.minX, ...xs.flatMap((c) => [c - half, c + half]), b.maxX];
+  for (let i = 0; i < edges.length; i += 2) out.push(box(edges[i + 1] - edges[i], top - sill, d, mat, (edges[i] + edges[i + 1]) / 2, sill, z));
+  return out;
+}
+
+export function buildWorld(scene, models, { shadows, glass }) {
   const aim = []; // 레이캐스트 대상
   const addAim = (mesh, data) => { solidAim(mesh); mesh.visible = false; mesh.userData = data; scene.add(mesh); mesh.updateMatrixWorld(true); aim.push(mesh); return mesh; };
 
@@ -117,11 +165,11 @@ export function buildWorld(scene, models, { shadows }) {
   }
 
   const ivory = flat('#e9e3d0'), band = new THREE.MeshStandardMaterial({ map: wainscotTexture(), roughness: 0.5 }), H = 0.95;
-  WALLS.forEach((b) => {
+  WALLS.forEach((b, i) => {
     const w = b.maxX - b.minX, d = b.maxZ - b.minZ, x = (b.minX + b.maxX) / 2, z = (b.minZ + b.maxZ) / 2;
     const lower = box(w + 0.012, H, d + 0.012, band, x, 0, z);
     planarUV(lower.geometry, H, H, lower.position);
-    fixed.push(box(w, WALL_H, d, ivory, x, 0, z), lower, box(w + 0.03, 0.09, d + 0.03, MAT.woodDark, x, 0, z));
+    fixed.push(...(i === 0 ? wallWithWindows(b, ivory) : [box(w, WALL_H, d, ivory, x, 0, z)]), lower, box(w + 0.03, 0.09, d + 0.03, MAT.woodDark, x, 0, z));
     addAim(box(w, WALL_H, d, MAT.white, x, 0, z), { type: 'wall' });
   });
   // 문틀과 문 위 벽
@@ -132,14 +180,21 @@ export function buildWorld(scene, models, { shadows }) {
   scene.add(panel(0.72, 0.225, signTexture('준비실'), ROOMS.lab.maxX - 0.012, 1.72, doorZ + 0.98, -Math.PI / 2));
   scene.add(panel(0.72, 0.225, signTexture('실험실'), ROOMS.prep.minX + 0.012, 1.72, doorZ + 0.98, Math.PI / 2));
 
-  // 창: 북쪽 벽
-  const sky = new THREE.MeshBasicMaterial({ map: skyTexture() });
-  for (const x of [-2.4, -0.1, 2.2]) {
-    const pane = new THREE.Mesh(new THREE.PlaneGeometry(1.8, 1.15), sky);
-    pane.position.set(x, 1.82, ROOMS.lab.minZ + 0.012);
-    fixed.push(pane, box(1.92, 0.06, 0.1, MAT.white, x, 1.2, -2.96), box(1.92, 0.06, 0.06, MAT.white, x, 2.37, -2.97));
-    for (const dx of [-0.93, 0, 0.93]) fixed.push(box(0.05, 1.15, 0.06, MAT.white, x + dx, 1.24, -2.97));
+  // 창틀. 유리는 PC에서만 옅은 한 메시로 넣고, 실내의 투명한 물건보다 먼저 그립니다
+  const { xs, sill, top } = WINDOWS, panes = [];
+  for (const x of xs) {
+    fixed.push(box(1.92, 0.06, 0.1, MAT.white, x, 1.2, -2.96), box(1.92, 0.06, 0.06, MAT.white, x, 2.37, -2.97));
+    for (const dx of [-0.93, 0, 0.93]) fixed.push(box(0.05, top - sill, 0.06, MAT.white, x + dx, sill, -2.97));
+    panes.push(new THREE.PlaneGeometry(1.8, top - sill).translate(x, (sill + top) / 2, -3.02));
   }
+  const outside = buildOutside();
+  scene.add(outside);
+  if (glass) {
+    const pane = new THREE.Mesh(mergeGeometries(panes), new THREE.MeshBasicMaterial({ color: '#d4eaf2', transparent: true, opacity: 0.12, depthWrite: false }));
+    pane.renderOrder = -1;
+    scene.add(pane);
+  }
+  buildHeater(fixed);
   fixed.push(box(0.05, 1.42, 3.2, MAT.wood, -3.99, 0.93, BOARD_Z), box(0.1, 0.03, 3.1, MAT.woodDark, -3.93, 0.96, BOARD_Z));
   const board = panel(3.1, 1.27, boardTexture(), -3.95, 1.645, BOARD_Z, Math.PI / 2);
   board.material = new THREE.MeshBasicMaterial({ map: board.material.map }); // 색깔표가 조명에 물들지 않게
@@ -166,6 +221,10 @@ export function buildWorld(scene, models, { shadows }) {
     }
   }
 
+  addAim(box(HEATER.size + 0.02, 0.02, HEATER.size + 0.02, MAT.white, HEATER.x, HEATER.y - 0.02, HEATER.z), { type: 'fixture', id: HEATER.id });
+  addAim(box(0.1, 0.12, 0.1, MAT.white, HEATER.x, 0.9, HEATER.z), { type: 'lamp', id: HEATER.id });
+  const lamp = createLamp(scene);
+
   mergeStatic(scene, fixed);
   scene.add(contactShadows());
 
@@ -190,5 +249,5 @@ export function buildWorld(scene, models, { shadows }) {
   const fill = new THREE.DirectionalLight('#dcebff', 0.55);
   fill.position.set(3, 3, 6);
   scene.add(sun, sun.target, fill);
-  return { aim, setDoor };
+  return { aim, setDoor, lamp, outside: { calls: glass ? 2 : 1, triangles: outside.geometry.attributes.position.count / 3 + (glass ? panes.length * 2 : 0) } };
 }

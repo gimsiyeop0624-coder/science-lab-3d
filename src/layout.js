@@ -20,6 +20,11 @@ export const FIXTURES = [
   { id: 'shelf-b', slot: 'prep_shelf', name: '기구 선반', x: 7.92, z: 1.05, rot: -Math.PI / 2 },
 ];
 
+// 실험대 2에 고정된 가열대(삼발이 + 세라믹판)와 그 아래 알코올램프. y: 비커를 놓는 높이
+export const HEATER = { id: 'heater', name: '가열대', x: -0.5, z: 1.2, y: 1.05, size: 0.13, clear: 0.1 };
+// 창: 북쪽 벽의 구멍
+export const WINDOWS = { xs: [-2.4, -0.1, 2.2], half: 0.93, sill: 1.24, top: 2.39 };
+
 const box = (x, z, w, d) => ({ minX: x - w / 2, maxX: x + w / 2, minZ: z - d / 2, maxZ: z + d / 2 });
 const T = 0.15;
 const { lab, prep } = ROOMS;
@@ -42,7 +47,7 @@ export const SURFACES = FIXTURES.flatMap((f) => {
   if (f.slot === 'lab_table') return [{ id: f.id, fixture: f.id, y: 0.9, ...box(f.x, f.z, 2.4, 1) }];
   if (f.slot === 'sink_unit') return [{ id: f.id, fixture: f.id, y: 0.9, ...box(f.x - 0.42, f.z, 0.76, 0.7) }];
   return SHELF_TIERS.map((y, i) => ({ id: `${f.id}-${i}`, fixture: f.id, y, ...box(f.x, f.z, 0.4, 1.92) })).slice(1); // 맨 아래 칸은 장식 상자 자리
-});
+}).concat({ id: HEATER.id, fixture: HEATER.id, y: HEATER.y, ...box(HEATER.x, HEATER.z, HEATER.size, HEATER.size) });
 export const FLOORS = Object.entries(ROOMS).map(([id, r]) => ({ id: 'floor', room: id, y: 0, minX: r.minX, maxX: r.maxX, minZ: r.minZ, maxZ: r.maxZ }));
 
 export const roomOf = (x) => (x < WALL_X ? 'lab' : 'prep');

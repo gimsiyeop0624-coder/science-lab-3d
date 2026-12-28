@@ -168,6 +168,16 @@ export async function loadModels(base) {
   };
 }
 
+// 석회수 검출관: 시험관 + 고무마개 + 비커 쪽(−X)으로 굽은 유리관
+export function createTube(color) {
+  const glass = lathe([[0, 0], [0.007, 0.0015], [0.0125, 0.008], [0.0125, 0.125], [0.0138, 0.128]], glassMaterial(), 18);
+  glass.renderOrder = 3;
+  const liquid = mesh(new THREE.CylinderGeometry(0.0112, 0.0095, 1, 16).translate(0, 0.5, 0), std(color, { transparent: true, roughness: 0.2, emissiveIntensity: 0.22 }), 0, 0.004);
+  liquid.scale.y = 0.066; liquid.renderOrder = 1; liquid.material.depthWrite = false;
+  const bend = new THREE.CatmullRomCurve3([[0, 0.12], [0, 0.165], [-0.012, 0.176], [-0.05, 0.176], [-0.062, 0.165], [-0.062, 0.118]].map(([x, y]) => new THREE.Vector3(x, y, 0)));
+  return { root: group(glass, liquid, cyl(0.0125, 0.0105, 0.016, MAT.rubber.clone(), 0, 0.118), mesh(new THREE.TubeGeometry(bend, 18, 0.0026, 6), std('#a9c6cf', { roughness: 0.2 }))), parts: { glass, liquid } };
+}
+
 export const FONT = '"Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR","Noto Sans CJK KR",sans-serif';
 
 // 병·스포이트 받침에 감는 이름표. 종이는 옆면까지 감고(206°), 글자는 앞에서 보이는 폭 안에만 씁니다.
