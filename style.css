@@ -28,17 +28,17 @@ button:focus-visible { outline: 3px solid #f0a92b; outline-offset: 2px; }
 #tips p, #tips ol { margin: 0 0 6px; } #tips ol { padding-left: 18px; margin-bottom: 0; }
 
 #act-area { position: fixed; right: calc(20px + env(safe-area-inset-right)); bottom: calc(24px + env(safe-area-inset-bottom)); display: grid; justify-items: end; gap: 8px; pointer-events: none; }
-#aim-name { background: var(--paper); border-radius: 8px; padding: 5px 10px; font-size: 14px; font-weight: 600; max-width: 46vw; text-align: right; }
-#aim-name:empty { visibility: hidden; }
-#act { pointer-events: auto; min-width: 104px; min-height: 104px; padding: 0 16px; border-radius: 52px; background: var(--go); color: #fff; font-size: 20px; font-weight: 700; box-shadow: 0 3px 10px rgba(20, 50, 40, .3); }
+#act-name { display: block; font-size: 13px; font-weight: 600; line-height: 1.2; opacity: .92; }
+#act-label { display: block; line-height: 1.25; }
+#act { pointer-events: auto; min-width: 112px; max-width: 148px; min-height: 112px; padding: 0 14px; border-radius: 56px; background: var(--go); color: #fff; font-size: 20px; font-weight: 700; box-shadow: 0 3px 10px rgba(20, 50, 40, .3); }
 #act:active { transform: scale(.96); }
 #act:disabled { background: #66777c; font-size: 16px; cursor: default; }
 #held { position: fixed; left: 50%; bottom: calc(18px + env(safe-area-inset-bottom)); transform: translateX(-50%); background: var(--paper); border-radius: 8px; padding: 6px 12px; font-size: 14px; font-weight: 600; pointer-events: none; white-space: nowrap; }
 
-#stick { display: none; position: fixed; left: calc(18px + env(safe-area-inset-left)); bottom: calc(24px + env(safe-area-inset-bottom)); width: 128px; height: 128px; border-radius: 50%; background: rgba(255, 253, 247, .5); border: 2px solid rgba(255, 255, 255, .85); touch-action: none; }
-#knob { position: absolute; left: 50%; top: 50%; width: 56px; height: 56px; margin: -28px; border-radius: 50%; background: var(--paper); box-shadow: 0 1px 5px rgba(0, 0, 0, .25); }
+#stick { display: none; position: fixed; left: calc(18px + env(safe-area-inset-left)); bottom: calc(24px + env(safe-area-inset-bottom)); width: 128px; height: 128px; border-radius: 50%; background: rgba(24, 40, 46, .42); border: 3px solid rgba(255, 255, 255, .95); box-shadow: 0 0 0 2px rgba(24, 40, 46, .45); touch-action: none; }
+#knob { position: absolute; left: 50%; top: 50%; width: 56px; height: 56px; margin: -28px; border-radius: 50%; background: var(--paper); border: 3px solid var(--go); box-shadow: 0 2px 6px rgba(0, 0, 0, .4); }
 
-#hint { position: fixed; left: 50%; top: 62%; transform: translateX(-50%); width: max-content; max-width: 88vw; background: rgba(34, 52, 58, .9); color: #fff; padding: 12px 18px; border-radius: 12px; font-size: 15px; line-height: 1.6; text-align: center; white-space: pre-line; pointer-events: none; opacity: 0; transition: opacity .25s; }
+#hint { position: fixed; left: 50%; top: 64%; transform: translateX(-50%); width: max-content; max-width: 88vw; background: rgba(34, 52, 58, .9); color: #fff; padding: 12px 18px; border-radius: 12px; font-size: 15px; line-height: 1.4; text-align: center; white-space: nowrap; pointer-events: none; opacity: 0; transition: opacity .25s; }
 #hint.show { opacity: 1; }
 #loading { position: fixed; inset: 0; display: grid; place-items: center; padding: 24px; text-align: center; background: #e9efe8; font-size: 18px; font-weight: 600; }
 
@@ -46,7 +46,9 @@ button:focus-visible { outline: 3px solid #f0a92b; outline-offset: 2px; }
 @media (max-width: 520px) {
   #top button { padding: 0 10px; font-size: 13px; }
   #side { right: 12px; width: auto; font-size: 12.5px; line-height: 1.4; }
-  #card { width: 200px; }
+  #hint { font-size: 14px; padding: 10px 14px; }
+  /* 칠판의 색깔표를 가리지 않게 왼쪽 아래로 */
+  #card { position: fixed; left: 12px; bottom: calc(208px + env(safe-area-inset-bottom)); width: 190px; }
   #tips p, #tips ol { margin-bottom: 3px; }
   #held { bottom: calc(166px + env(safe-area-inset-bottom)); left: 18px; transform: none; max-width: 52vw; white-space: normal; }
 }

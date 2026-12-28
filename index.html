@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
 <title>3D 초등 과학 실험실</title>
 <meta name="theme-color" content="#1f7a63">
-<meta name="app-version" content="0.1.0">
+<meta name="app-version" content="0.2.0">
 <meta name="description" content="과학 실험실과 준비실을 1인칭으로 돌아다니며 시약을 붓고 섞어 pH와 지시약 색 변화를 관찰하는 3D 초등 과학 실험 샌드박스 (오프라인 지원)">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
@@ -45,8 +45,7 @@
 <div id="stick" aria-label="이동 조이스틱"><div id="knob"></div></div>
 
 <div id="act-area">
-  <div id="aim-name" aria-live="polite"></div>
-  <button id="act" type="button" hidden></button>
+  <button id="act" type="button" hidden><span id="act-name"></span><span id="act-label"></span></button>
 </div>
 <div id="held" hidden></div>
 <div id="hint" role="status"></div>
@@ -54,17 +53,17 @@
 <script type="module" src="src/main.js"></script>
 
 <!-- PWA: 버전 배지 + 새 버전 적용 토스트 + 서비스워커 등록 (배포 빌드 전용, 실험실 코드와 분리) -->
-<div id="pwa-ver" data-testid="version-badge" aria-label="버전 v0.1.0">v0.1.0</div>
+<div id="pwa-ver" data-testid="version-badge" aria-label="버전 v0.2.0">v0.2.0</div>
 <div id="pwa-update-toast" role="status" aria-live="polite" hidden style="position:fixed;top:calc(env(safe-area-inset-top, 0px) + 62px);left:50%;transform:translateX(-50%);z-index:2147483000;display:flex;align-items:center;gap:8px;max-width:calc(100vw - 20px);padding:8px 10px 8px 14px;border-radius:14px;background:#fffdf7;color:#22343a;font:700 14px/1.35 'Apple SD Gothic Neo','Malgun Gothic','Noto Sans KR',system-ui,sans-serif;box-shadow:0 2px 0 rgba(34,52,58,.16),0 8px 24px rgba(34,52,58,.34);box-sizing:border-box;">
   <span id="pwa-update-text" style="white-space:nowrap;">새 버전이 준비됐어요</span>
   <button type="button" id="pwa-update-apply" style="appearance:none;border:0;border-radius:9px;background:#1f7a63;color:#fff;font:700 13.5px/1 inherit;padding:10px 12px;cursor:pointer;white-space:nowrap;">새 버전 적용 → 새로고침</button>
   <button type="button" id="pwa-update-dismiss" aria-label="알림 닫기" style="appearance:none;border:0;background:transparent;color:#4e6066;font:700 15px/1 inherit;padding:8px 8px;cursor:pointer;">✕</button>
 </div>
 <script>
-/* PWA boot (v0.1.0) — 실험실 스크립트와 독립적으로 동작 */
+/* PWA boot (v0.2.0) — 실험실 스크립트와 독립적으로 동작 */
 (function () {
   'use strict';
-  var PAGE_VERSION = '0.1.0';
+  var PAGE_VERSION = '0.2.0';
   var toast = document.getElementById('pwa-update-toast');
   var applyBtn = document.getElementById('pwa-update-apply');
   var dismissBtn = document.getElementById('pwa-update-dismiss');

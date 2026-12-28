@@ -1,4 +1,4 @@
-/* 3D 초등 과학 실험실 PWA — Service Worker (v0.1.0)
+/* 3D 초등 과학 실험실 PWA — Service Worker (v0.2.0)
  * 버전을 올릴 때: 아래 CACHE의 버전과 version.json, index.html의 PAGE_VERSION(및 app-version 메타)을 함께 올리세요.
  * - 설치: 앱 셸(HTML·CSS·JS·매니페스트·아이콘·.glb 8종) 프리캐시
  * - 활성화: 이전 sl3d-* 캐시 삭제 + clients.claim()
@@ -8,40 +8,42 @@
  * - 새 SW는 대기 상태로 두고, 페이지의 "새 버전 적용" 버튼이 SKIP_WAITING을 보내면 즉시 활성화
  * - 모든 경로는 상대 경로(./)라 https://<user>.github.io/science-lab-3d/ 하위 경로에서 동작합니다.
  */
-const CACHE = 'sl3d-v0.1.0';
-const CORE = [
-  './',
-  './index.html',
-  './style.css',
-  './manifest.webmanifest',
-  './version.json',
-  './icons/icon-192.png',
-  './icons/icon-512.png',
-  './icons/icon-192-maskable.png',
-  './icons/icon-512-maskable.png',
-  './icons/apple-touch-icon.png',
-  './src/main.js',
-  './src/chem.js',
-  './src/controls.js',
-  './src/effects.js',
-  './src/layout.js',
-  './src/manifest.js',
-  './src/models.js',
-  './src/world.js',
-  './src/content/acid-base.js',
-  './vendor/three/three.module.min.js',
-  './vendor/three/loaders/GLTFLoader.js',
-  './vendor/three/utils/BufferGeometryUtils.js',
-  './assets/models/manifest.json',
+const CACHE = 'sl3d-v0.2.0';
+const CORE = [  './',
   './assets/models/beaker_250ml.glb',
   './assets/models/dropper.glb',
   './assets/models/lab_door.glb',
   './assets/models/lab_table.glb',
   './assets/models/litmus_paper.glb',
+  './assets/models/manifest.json',
   './assets/models/prep_shelf.glb',
   './assets/models/reagent_bottle.glb',
   './assets/models/sink_unit.glb',
-];
+  './icons/apple-touch-icon.png',
+  './icons/icon-192-maskable.png',
+  './icons/icon-192.png',
+  './icons/icon-512-maskable.png',
+  './icons/icon-512.png',
+  './index.html',
+  './manifest.webmanifest',
+  './src/chem.js',
+  './src/content/acid-base.js',
+  './src/controls.js',
+  './src/effects.js',
+  './src/feel.js',
+  './src/layout.js',
+  './src/main.js',
+  './src/manifest.js',
+  './src/models.js',
+  './src/textures.js',
+  './src/world.js',
+  './style.css',
+  './vendor/three/LICENSE',
+  './vendor/three/loaders/GLTFLoader.js',
+  './vendor/three/three.module.min.js',
+  './vendor/three/utils/BufferGeometryUtils.js',
+  './version.json'];
+
 
 self.addEventListener('install', (event) => {
   event.waitUntil((async () => {
