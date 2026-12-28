@@ -14,7 +14,7 @@ export const SOLUTIONS = {
 // 색표: [pH, 색]. 사이는 보간합니다.
 export const INDICATORS = {
   cabbage: {
-    name: '자주색 양배추 지시약', short: '양배추', tint: '#7046b5',
+    name: '자주색 양배추 지시약', short: '양배추', call: '양배추 지시약', tint: '#7046b5',
     stops: [[1, '#d2122e'], [2.5, '#e0274f'], [3.5, '#d9468a'], [4.5, '#c2509f'], [6, '#8f4fb0'], [7, '#7046b5'],
       [8, '#3f62c8'], [9, '#2379c0'], [10, '#1f9a63'], [11, '#4aae45'], [11.5, '#93b92f'], [12, '#cfc22c'], [14, '#ecd31c']],
   },
@@ -30,11 +30,13 @@ export const BOTTLE_ML = 120;
 export const DROPPER_ML = 20;
 export const BEAKER_ML = 250;
 
-// 처음 배치: surface = 선반 칸, u = 칸 가운데에서 좌우 거리(m)
+// 처음 배치: 바로 해 볼 수 있게 비커·식초·양배추는 실험대에, 나머지는 준비실 선반에 둡니다.
+// 선반은 surface = 칸, u = 칸 가운데에서 좌우 거리(m)
+const KIT = { beaker: { surface: 'table-1', x: 0, z: -0.95 }, vinegar: { surface: 'table-1', x: 0, z: -1.075 }, cabbage: { surface: 'table-1', x: 0, z: -0.825 } };
 export const INITIAL_PROPS = [
-  ...Object.keys(SOLUTIONS).map((id, i) => ({ id, kind: 'bottle', surface: 'shelf-a-3', u: -0.75 + i * 0.3 })),
-  ...[1, 2, 3].map((n, i) => ({ id: `beaker-${n}`, kind: 'beaker', name: `비커 ${n}`, surface: 'shelf-b-2', u: -0.78 + i * 0.28 })),
-  { id: 'cabbage', kind: 'dropper', surface: 'shelf-b-3', u: -0.5 },
+  ...Object.keys(SOLUTIONS).map((id, i) => ({ id, kind: 'bottle', ...(KIT[id] || { surface: 'shelf-a-3', u: -0.75 + i * 0.3 }) })),
+  ...[1, 2, 3].map((n, i) => ({ id: `beaker-${n}`, kind: 'beaker', name: `비커 ${n}`, ...(n === 1 ? KIT.beaker : { surface: 'shelf-b-2', u: -0.78 + i * 0.28 }) })),
+  { id: 'cabbage', kind: 'dropper', ...KIT.cabbage },
   { id: 'btb', kind: 'dropper', surface: 'shelf-b-3', u: -0.1 },
   ...[1, 2, 3, 4].map((n, i) => ({ id: `litmus-${n}`, kind: 'litmus', name: `리트머스 시험지 ${n}`, surface: 'shelf-b-2', u: 0.16 + i * 0.2 })),
 ];
@@ -46,9 +48,9 @@ export const TIPS = {
     '식초와 베이킹소다가 만나면 이산화 탄소 거품이 나요.',
   ],
   steps: [
-    '준비실에서 비커를 가져와 실험대에 놓기',
-    '식초를 2번 붓고 양배추 지시약 떨어뜨리기 → 빨강',
-    '베이킹소다수를 2번 붓기 → 거품, 보라',
+    '실험대의 식초를 비커에 2번 붓기',
+    '양배추 지시약 떨어뜨리기 → 빨강',
+    '준비실에서 베이킹소다수를 가져와 2번 붓기 → 거품, 보라',
     '싱크대에서 씻고 비눗물·석회수로 다시 해 보기',
   ],
 };
