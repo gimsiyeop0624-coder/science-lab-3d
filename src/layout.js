@@ -1,0 +1,100 @@
+// 방·가구 배치와 충돌 (순수 계산). x: 동쪽, z: 남쪽, 단위 m
+export const ROOMS = {
+  lab: { name: '과학 실험실', minX: -4, maxX: 4, minZ: -3, maxZ: 3 },
+  prep: { name: '실험 준비실', minX: 4.15, maxX: 8.15, minZ: -2.2, maxZ: 2.2 },
+};
+export const WALL_H = 2.8;
+export const WALL_X = 4.075; // 두 방 사이 벽 가운데
+export const DOOR = { hingeX: WALL_X, hingeZ: -0.45, width: 0.9, height: 2.1, openAngle: 1.85 };
+export const PLAYER = { radius: 0.24, eye: 1.5, speed: 2.3, start: { x: -3.1, z: 0.2, yaw: -Math.PI / 2, pitch: -0.12 } };
+export const REACH = 2.2;
+export const SHELF_TIERS = [0.1, 0.55, 1.0, 1.4];
+
+export const FIXTURES = [
+  { id: 'table-1', slot: 'lab_table', name: '실험대 1', x: -0.5, z: -0.95, rot: 0 },
+  { id: 'table-2', slot: 'lab_table', name: '실험대 2', x: -0.5, z: 1.35, rot: 0 },
+  { id: 'sink', slot: 'sink_unit', name: '싱크대', x: 2.2, z: -2.64, rot: 0 },
+  { id: 'shelf-a', slot: 'prep_shelf', name: '시약 선반', x: 7.92, z: -1.05, rot: -Math.PI / 2 },
+  { id: 'shelf-b', slot: 'prep_shelf', name: '기구 선반', x: 7.92, z: 1.05, rot: -Math.PI / 2 },
+];
+
+const box = (x, z, w, d) => ({ minX: x - w / 2, maxX: x + w / 2, minZ: z - d / 2, maxZ: z + d / 2 });
+const T = 0.15;
+const { lab, prep } = ROOMS;
+const doorEnd = DOOR.hingeZ + DOOR.width;
+export const WALLS = [
+  { minX: lab.minX - T, maxX: lab.maxX + T, minZ: lab.minZ - T, maxZ: lab.minZ },
+  { minX: lab.minX - T, maxX: lab.maxX + T, minZ: lab.maxZ, maxZ: lab.maxZ + T },
+  { minX: lab.minX - T, maxX: lab.minX, minZ: lab.minZ, maxZ: lab.maxZ },
+  { minX: lab.maxX, maxX: prep.minX, minZ: lab.minZ, maxZ: DOOR.hingeZ },
+  { minX: lab.maxX, maxX: prep.minX, minZ: doorEnd, maxZ: lab.maxZ },
+  { minX: prep.minX, maxX: prep.maxX + T, minZ: prep.minZ - T, maxZ: prep.minZ },
+  { minX: prep.minX, maxX: prep.maxX + T, minZ: prep.maxZ, maxZ: prep.maxZ + T },
+  { minX: prep.maxX, maxX: prep.maxX + T, minZ: prep.minZ, maxZ: prep.maxZ },
+];
+const FURNITURE = FIXTURES.map((f) => (f.slot === 'lab_table' ? box(f.x, f.z, 2.4, 1) : f.slot === 'sink_unit' ? box(f.x, f.z, 1.6, 0.7) : box(f.x, f.z, 0.45, 2)));
+export const COLLIDERS = [...WALLS, ...FURNITURE];
+
+// 물건을 놓을 수 있는 면
+export const SURFACES = FIXTURES.flatMap((f) => {
+  if (f.slot === 'lab_table') return [{ id: f.id, fixture: f.id, y: 0.9, ...box(f.x, f.z, 2.4, 1) }];
+  if (f.slot === 'sink_unit') return [{ id: f.id, fixture: f.id, y: 0.9, ...box(f.x - 0.42, f.z, 0.76, 0.7) }];
+  return SHELF_TIERS.map((y, i) => ({ id: `${f.id}-${i}`, fixture: f.id, y, ...box(f.x, f.z, 0.4, 1.92) })).slice(1); // 맨 아래 칸은 장식 상자 자리
+});
+export const FLOORS = Object.entries(ROOMS).map(([id, r]) => ({ id: 'floor', room: id, y: 0, minX: r.minX, maxX: r.maxX, minZ: r.minZ, maxZ: r.maxZ }));
+
+export const roomOf = (x) => (x < WALL_X ? 'lab' : 'prep');
+
+// 문 끝점. angle > 0이면 준비실 쪽, < 0이면 실험실 쪽으로 열림
+export const doorTip = (angle) => ({ x: DOOR.hingeX + Math.sin(angle) * DOOR.width, z: DOOR.hingeZ + Math.cos(angle) * DOOR.width });
+
+function nearestOnDoor(x, z, angle) {
+  const e = doorTip(angle), dx = e.x - DOOR.hingeX, dz = e.z - DOOR.hingeZ;
+  const t = Math.max(0, Math.min(1, ((x - DOOR.hingeX) * dx + (z - DOOR.hingeZ) * dz) / (DOOR.width ** 2)));
+  return { x: DOOR.hingeX + dx * t, z: DOOR.hingeZ + dz * t };
+}
+// 문에 닿은 채 서 있는 사람(거리 = 반지름)도 막힌 것으로 봅니다.
+export function doorHits(x, z, angle, r = PLAYER.radius + 0.025) {
+  const p = nearestOnDoor(x, z, angle);
+  return Math.hypot(x - p.x, z - p.z) < r;
+}
+
+// 원(플레이어)을 상자와 문 밖으로 밀어냅니다.
+export function resolve(x, z, doorAngle, r = PLAYER.radius) {
+  for (let pass = 0; pass < 4; pass++) {
+    let moved = false;
+    for (const b of COLLIDERS) {
+      const cx = Math.max(b.minX, Math.min(b.maxX, x)), cz = Math.max(b.minZ, Math.min(b.maxZ, z));
+      const dx = x - cx, dz = z - cz, d = Math.hypot(dx, dz);
+      if (d >= r - 1e-9) continue;
+      moved = true;
+      if (d > 1e-9) { x = cx + (dx / d) * r; z = cz + (dz / d) * r; continue; }
+      const out = [[x - b.minX, -1, 0], [b.maxX - x, 1, 0], [z - b.minZ, 0, -1], [b.maxZ - z, 0, 1]].sort((a, c) => a[0] - c[0])[0];
+      x += out[1] * (out[0] + r); z += out[2] * (out[0] + r);
+    }
+    const p = nearestOnDoor(x, z, doorAngle), dx = x - p.x, dz = z - p.z, d = Math.hypot(dx, dz), dr = r + 0.025;
+    if (d < dr - 1e-9) {
+      moved = true;
+      if (d > 1e-9) { x = p.x + (dx / d) * dr; z = p.z + (dz / d) * dr; } else x -= dr;
+    }
+    if (!moved) break;
+  }
+  return { x, z };
+}
+
+// 원하는 점에서 가장 가까운 빈자리. others: [{x, z, r}]
+export function freeSpot(surface, wantX, wantZ, r, others) {
+  const clamp = (v, lo, hi) => Math.max(lo + r, Math.min(hi - r, v));
+  for (let ring = 0; ring <= 16; ring++) {
+    const steps = ring ? ring * 6 : 1;
+    for (let i = 0; i < steps; i++) {
+      const a = (i / steps) * Math.PI * 2, d = ring * 0.035;
+      const x = clamp(wantX + Math.cos(a) * d, surface.minX, surface.maxX);
+      const z = clamp(wantZ + Math.sin(a) * d, surface.minZ, surface.maxZ);
+      const blocked = others.some((o) => Math.hypot(o.x - x, o.z - z) < o.r + r)
+        || (surface.y === 0 && COLLIDERS.some((b) => x > b.minX - r && x < b.maxX + r && z > b.minZ - r && z < b.maxZ + r));
+      if (!blocked) return { x, z };
+    }
+  }
+  return null;
+}
