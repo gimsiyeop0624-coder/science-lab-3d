@@ -1,4 +1,4 @@
-/* 3D 초등 과학 실험실 PWA — Service Worker (v0.3.0)
+/* 3D 초등 과학 실험실 PWA — Service Worker (v0.4.0)
  * 버전을 올릴 때: 아래 CACHE의 버전과 version.json, index.html의 PAGE_VERSION(및 app-version 메타)을 함께 올리세요.
  * - 설치: 앱 셸(HTML·CSS·JS·매니페스트·아이콘·.glb 8종) 프리캐시
  * - 활성화: 이전 sl3d-* 캐시 삭제 + clients.claim()
@@ -8,7 +8,7 @@
  * - 새 SW는 대기 상태로 두고, 페이지의 "새 버전 적용" 버튼이 SKIP_WAITING을 보내면 즉시 활성화
  * - 모든 경로는 상대 경로(./)라 https://<user>.github.io/science-lab-3d/ 하위 경로에서 동작합니다.
  */
-const CACHE = 'sl3d-v0.3.0';
+const CACHE = 'sl3d-v0.4.0';
 const CORE = [  './',
   './assets/models/beaker_250ml.glb',
   './assets/models/dropper.glb',
@@ -28,6 +28,7 @@ const CORE = [  './',
   './manifest.webmanifest',
   './src/chem.js',
   './src/content/acid-base.js',
+  './src/content/guide.js',
   './src/content/materials.js',
   './src/controls.js',
   './src/effects.js',
@@ -38,6 +39,7 @@ const CORE = [  './',
   './src/models.js',
   './src/outside.js',
   './src/textures.js',
+  './src/tools.js',
   './src/world.js',
   './style.css',
   './vendor/three/LICENSE',
