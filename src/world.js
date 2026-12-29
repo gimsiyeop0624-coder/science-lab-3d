@@ -1,8 +1,9 @@
 // 두 방의 벽·창·칠판·가구·문. 조준용 상자(aim)도 함께 만듭니다.
 import * as THREE from 'three';
-import { ROOMS, WALLS, FURNITURE, BOARD_Z, WALL_H, DOOR, FIXTURES, FLOORS, SHELF_TIERS, HEATER, WINDOWS } from './layout.js';
+import { ROOMS, WALLS, FURNITURE, BOARD_Z, WALL_H, DOOR, FIXTURES, FLOORS, SHELF_TIERS, HEATER, WINDOWS, CART, DRAWERS, OUTER, BASIN, TAP_SPOT, SWITCH } from './layout.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { MAT, box, cyl, FONT } from './models.js';
+import { painted, slab, rod } from './tools.js';
 import { buildOutside } from './outside.js';
 import { textTexture, floorTexture, wainscotTexture, planarUV } from './textures.js';
 import { indicatorColor } from './chem.js';
@@ -145,6 +146,79 @@ function wallWithWindows(b, mat) {
   return out;
 }
 
+// 준비 카트: 상판 두 개와 다리, 바퀴
+function buildCart(fixed) {
+  const { x, z, w, d, y } = CART;
+  fixed.push(box(w, 0.03, d, MAT.white, x, y - 0.03, z), box(w - 0.04, 0.02, d - 0.04, MAT.mint, x, 0.28, z));
+  for (const s of [-1, 1]) {
+    for (const t of [-1, 1]) fixed.push(cyl(0.012, 0.012, y - 0.09, MAT.metal, x + s * (w / 2 - 0.04), 0.06, z + t * (d / 2 - 0.04), 8), cyl(0.03, 0.03, 0.06, MAT.dark, x + s * (w / 2 - 0.04), 0, z + t * (d / 2 - 0.04), 10));
+    fixed.push(box(0.02, 0.1, d - 0.06, MAT.metal, x + s * (w / 2 + 0.005), y, z));
+  }
+}
+
+// 서랍 두 개와 캐비닛. set(t): 0 닫힘 → 1 열림
+function buildDrawers(scene, fixed, addAim, shadows) {
+  return DRAWERS.map((def) => {
+    const { x, z, y } = def, group = new THREE.Group(), data = { type: 'drawer', id: def.id }, mats = [];
+    scene.add(group);
+    if (def.slide) {
+      // 닫힌 서랍은 실험대에 새겨진 앞판을 덮고, 열리면 그 자리에 어두운 구멍이 보입니다
+      fixed.push(box(0.48, 0.14, 0.002, MAT.dark, x, 0.63, z - 0.003));
+      const front = painted([
+        [slab(0.52, 0.175, 0.026, 0, 0.615, 0.013), '#f4f1ea'], [slab(0.16, 0.016, 0.018, 0, 0.7, 0.034), '#8d979c'],
+        [slab(0.46, 0.012, def.slide, 0, 0.64, -def.slide / 2), '#c79a66'], [slab(0.012, 0.075, def.slide, -0.23, 0.64, -def.slide / 2), '#a87d4f'], [slab(0.012, 0.075, def.slide, 0.23, 0.64, -def.slide / 2), '#a87d4f'],
+      ]);
+      front.castShadow = front.receiveShadow = shadows; group.add(front); mats.push(front.material);
+      const lip = addAim(box(0.52, 0.175, 0.1, MAT.white), data), tray = addAim(box(0.46, 0.012, def.slide, MAT.white), data);
+      return { def, set(t) {
+        group.position.set(x, 0, z + def.slide * t);
+        lip.position.set(x, 0.7025, z + def.slide * t + 0.05); tray.position.set(x, 0.646, z + def.slide * t - def.slide / 2);
+        lip.updateMatrixWorld(true); tray.updateMatrixWorld(true);
+      }, glow(on) { mats.forEach((m) => m.emissive.set(on ? '#4a2c00' : '#000000')); } };
+    }
+    const { w, h, d } = def, front = z - d / 2;
+    for (const [bw, bh, bd, bx, by, bz, mat] of [[w, 0.03, d, 0, h - 0.03, 0, MAT.laminate], [w, 0.4, d - 0.02, 0, 0, 0.01, MAT.wood], [0.03, h - 0.43, d, -w / 2 + 0.015, 0.4, 0, MAT.wood], [0.03, h - 0.43, d, w / 2 - 0.015, 0.4, 0, MAT.wood], [w, h - 0.43, 0.02, 0, 0.4, d / 2 - 0.01, MAT.white]]) fixed.push(box(bw, bh, bd, mat, x + bx, by, z + bz));
+    const leaves = [-1, 1].map((s) => {
+      const leaf = new THREE.Group(), m = painted([[slab(w / 2 - 0.006, h - 0.45, 0.02, (-s * w) / 4, 0.41, 0), '#f4f1ea'], [slab(0.014, 0.1, 0.02, -s * (w / 2 - 0.05), 0.6, -0.018), '#8d979c']]);
+      leaf.position.set(x + (s * w) / 2, 0, front - 0.012); leaf.add(m); scene.add(leaf); mats.push(m.material);
+      return { leaf, s };
+    });
+    const shut = addAim(box(w, h, 0.05, MAT.white, x, 0, front - 0.02), { ...data });
+    addAim(box(w, 0.4, d, MAT.white, x, 0, z), data); addAim(box(w, 0.03, d, MAT.white, x, h - 0.03, z), data);
+    return { def, set(t) { leaves.forEach(({ leaf, s }) => { leaf.rotation.y = -s * 1.9 * t; }); shut.userData.off = t > 0.5; }, glow(on) { mats.forEach((m) => m.emissive.set(on ? '#4a2c00' : '#000000')); } };
+  });
+}
+
+// 바깥 출입문: 문틀, 유리 두 칸 문짝. 조준 상자는 문틀에 고정해 열린 뒤에도 닫을 수 있습니다
+function buildOuterDoor(scene, fixed, addAim, shadows) {
+  const { hingeX: x, hingeZ: z, width: w, height: h } = OUTER, mid = z + w / 2;
+  fixed.push(box(0.2, 0.06, w + 0.16, MAT.woodDark, x, h + 0.01, mid), box(0.2, 0.012, w, MAT.metal, x, 0, mid));
+  for (const s of [-1, 1]) fixed.push(box(0.2, h + 0.06, 0.07, MAT.woodDark, x, 0, mid + s * (w / 2 + 0.035)));
+  const leaf = new THREE.Group(), W = w - 0.02, T = 0.045, white = '#f4f1ea', parts = [];
+  for (const c of [0.045, W - 0.045]) parts.push([slab(T, h - 0.02, 0.09, 0, 0.015, c), white]);
+  for (const [y, b] of [[0.015, 0.26], [1.02, 0.09], [h - 0.115, 0.11]]) parts.push([slab(T, b, W, 0, y, W / 2), white]);
+  for (const s of [-1, 1]) parts.push([slab(0.03, 0.02, 0.13, s * 0.05, 1.0, W - 0.1), '#8d979c'], [slab(0.05, 0.03, 0.02, s * 0.03, 0.995, W - 0.05), '#8d979c']);
+  const frame = painted(parts);
+  frame.castShadow = shadows; frame.position.x = -0.02;
+  const panes = new THREE.Mesh(mergeGeometries([slab(0.008, 0.76, W - 0.16, -0.02, 0.27, W / 2), slab(0.008, 0.88, W - 0.16, -0.02, 1.1, W / 2)]), new THREE.MeshBasicMaterial({ color: '#d4eaf2', transparent: true, opacity: 0.16, depthWrite: false }));
+  panes.renderOrder = -1;
+  leaf.position.set(x, 0, z + 0.01); leaf.add(frame, panes); scene.add(leaf);
+  addAim(box(0.08, h, w, MAT.white, -4.02, 0, mid), { type: 'outer', id: 'outer-door' });
+  return { set(angle) { leaf.rotation.y = angle; }, glow(on) { frame.material.emissive.set(on ? '#7a5200' : '#000000'); } };
+}
+
+// 형광등 스위치. 두 방의 문 옆 벽에 하나씩
+function buildSwitch(scene, fixed, addAim) {
+  const parts = [];
+  for (const [x, s] of [[ROOMS.lab.maxX, -1], [ROOMS.prep.minX, 1]]) {
+    parts.push([slab(0.014, 0.13, 0.09, x + s * 0.007, SWITCH.y, SWITCH.z), '#fbfaf5'], [slab(0.012, 0.07, 0.045, x + s * 0.018, SWITCH.y + 0.03, SWITCH.z), '#cfd6d4']);
+    addAim(box(0.06, 0.26, 0.22, MAT.white, x + s * 0.03, SWITCH.y - 0.065, SWITCH.z), { type: 'switch', id: 'lights' });
+  }
+  const plate = painted(parts);
+  scene.add(plate);
+  return { glow(on) { plate.material.emissive.set(on ? '#7a5200' : '#000000'); } };
+}
+
 export function buildWorld(scene, models, { shadows, glass }) {
   const aim = []; // 레이캐스트 대상
   const addAim = (mesh, data) => { solidAim(mesh); mesh.visible = false; mesh.userData = data; scene.add(mesh); mesh.updateMatrixWorld(true); aim.push(mesh); return mesh; };
@@ -167,10 +241,19 @@ export function buildWorld(scene, models, { shadows, glass }) {
   const ivory = flat('#e9e3d0'), band = new THREE.MeshStandardMaterial({ map: wainscotTexture(), roughness: 0.5 }), H = 0.95;
   WALLS.forEach((b, i) => {
     const w = b.maxX - b.minX, d = b.maxZ - b.minZ, x = (b.minX + b.maxX) / 2, z = (b.minZ + b.maxZ) / 2;
-    const lower = box(w + 0.012, H, d + 0.012, band, x, 0, z);
-    planarUV(lower.geometry, H, H, lower.position);
-    fixed.push(...(i === 0 ? wallWithWindows(b, ivory) : [box(w, WALL_H, d, ivory, x, 0, z)]), lower, box(w + 0.03, 0.09, d + 0.03, MAT.woodDark, x, 0, z));
-    addAim(box(w, WALL_H, d, MAT.white, x, 0, z), { type: 'wall' });
+    // 서쪽 벽은 바깥 문 구멍만큼 나눕니다. 타일 띠·걸레받이·조준 상자도 함께 나뉩니다
+    const west = b.maxX === ROOMS.lab.minX, end = OUTER.hingeZ + OUTER.width;
+    for (const [z0, z1] of west ? [[b.minZ, OUTER.hingeZ], [end, b.maxZ]] : [[b.minZ, b.maxZ]]) {
+      const len = z1 - z0, c = (z0 + z1) / 2, gap = west ? 0 : 0.012, lower = box(w + 0.012, H, len + gap, band, x, 0, c);
+      planarUV(lower.geometry, H, H, lower.position);
+      fixed.push(...(i === 0 ? wallWithWindows(b, ivory) : [box(w, WALL_H, len, ivory, x, 0, c)]), lower, box(w + 0.03, 0.09, len + (west ? 0 : 0.03), MAT.woodDark, x, 0, c));
+      addAim(box(w, WALL_H, len, MAT.white, x, 0, c), { type: 'wall' });
+    }
+    if (west) {
+      const top = WALL_H - OUTER.height - 0.02, c = OUTER.hingeZ + OUTER.width / 2;
+      fixed.push(box(w, top, OUTER.width, ivory, x, OUTER.height + 0.02, c));
+      addAim(box(w, top, OUTER.width, MAT.white, x, OUTER.height + 0.02, c), { type: 'wall' });
+    }
   });
   // 문틀과 문 위 벽
   const doorZ = DOOR.hingeZ + DOOR.width / 2;
@@ -215,15 +298,29 @@ export function buildWorld(scene, models, { shadows, glass }) {
       // 맨 아래 칸은 장식 상자로 채웁니다(물건을 놓지 않는 칸).
       ['#9ccdbd', '#e6c48a', '#a9c3dc', '#d9b3a6'].forEach((tone, i) => scene.add(place(0.38, 0.22 + (i % 3) * 0.05, 0.3, -0.72 + i * 0.48, SHELF_TIERS[0], -0.02, flat(tone))));
     } else {
-      const [w, d] = f.slot === 'lab_table' ? [2.4, 1] : [1.6, 0.7];
-      addAim(box(w, 0.9, d, MAT.white, f.x, 0, f.z), { type: 'fixture', id: f.id });
-      if (f.slot === 'sink_unit') addAim(box(0.34, 0.36, 0.42, MAT.white, f.x + 0.38, 0.9, f.z - 0.1), { type: 'fixture', id: f.id });
+      const slot = { type: 'fixture', id: f.id };
+      if (f.slot === 'lab_table') { addAim(box(2.4, 0.9, 1, MAT.white, f.x, 0, f.z), slot); continue; }
+      // 싱크대는 물받이 구멍을 비워 두어, 안에 놓은 비커를 조준할 수 있게 합니다
+      const b = { minX: f.x - 0.8, maxX: f.x + 0.8, minZ: f.z - 0.35, maxZ: f.z + 0.35 }, q = BASIN;
+      const part = (x0, x1, y0, y1, z0, z1, data) => addAim(box(x1 - x0, y1 - y0, z1 - z0, MAT.white, (x0 + x1) / 2, y0, (z0 + z1) / 2), data);
+      part(b.minX, b.maxX, 0, 0.74, b.minZ, b.maxZ, slot); part(b.minX, q.minX, 0.74, 0.9, b.minZ, b.maxZ, slot); part(q.maxX, b.maxX, 0.74, 0.9, b.minZ, b.maxZ, slot);
+      part(q.minX, q.maxX, 0.74, 0.9, b.minZ, q.minZ, slot); part(q.minX, q.maxX, 0.74, 0.9, q.maxZ, b.maxZ, slot);
+      part(q.minX, q.maxX, 0.74, 0.765, q.minZ, q.maxZ, { type: 'fixture', id: TAP_SPOT.id });
+      // 수도꼭지: 기둥과 물 나오는 끝
+      const faucet = { type: 'tap', id: TAP_SPOT.id }, { x, z } = TAP_SPOT;
+      part(x - 0.09, x + 0.09, 0.9, 1.26, z - 0.3, z - 0.1, faucet); part(x - 0.06, x + 0.06, 1.0, 1.26, z - 0.1, z + 0.05, faucet);
     }
   }
 
   addAim(box(HEATER.size + 0.02, 0.02, HEATER.size + 0.02, MAT.white, HEATER.x, HEATER.y - 0.02, HEATER.z), { type: 'fixture', id: HEATER.id });
   addAim(box(0.1, 0.12, 0.1, MAT.white, HEATER.x, 0.9, HEATER.z), { type: 'lamp', id: HEATER.id });
   const lamp = createLamp(scene);
+  buildCart(fixed);
+  addAim(box(CART.w, CART.y, CART.d, MAT.white, CART.x, 0, CART.z), { type: 'fixture', id: CART.id });
+  const drawers = buildDrawers(scene, fixed, addAim, shadows);
+  drawers.forEach((d) => d.set(0));
+
+  const outer = buildOuterDoor(scene, fixed, addAim, shadows), wallSwitch = buildSwitch(scene, fixed, addAim);
 
   mergeStatic(scene, fixed);
   scene.add(contactShadows());
@@ -238,7 +335,8 @@ export function buildWorld(scene, models, { shadows, glass }) {
   const setDoor = (angle) => { door.rotation.y = -Math.PI / 2 + angle; door.updateMatrixWorld(true); };
   setDoor(0);
 
-  scene.add(new THREE.HemisphereLight('#f1f6ff', '#e4d6bd', 2.3));
+  const hemi = new THREE.HemisphereLight('#f1f6ff', '#e4d6bd', 2.3);
+  scene.add(hemi);
   const sun = new THREE.DirectionalLight('#ffe9c4', 1.7);
   sun.position.set(-1.5, 6, -5.5); sun.target.position.set(0.8, 0, 0.4);
   if (shadows) {
@@ -249,5 +347,11 @@ export function buildWorld(scene, models, { shadows, glass }) {
   const fill = new THREE.DirectionalLight('#dcebff', 0.55);
   fill.position.set(3, 3, 6);
   scene.add(sun, sun.target, fill);
-  return { aim, setDoor, lamp, outside: { calls: glass ? 2 : 1, triangles: outside.geometry.attributes.position.count / 3 + (glass ? panes.length * 2 : 0) } };
+  // 형광등: 끄면 천장·방이 어두워지고, 창밖 빛(해)과 램프 불꽃은 남습니다
+  const dim = [[ceiling, '#dedcd0', '#5f6468'], [lampMat, '#fffdf0', '#8d9294'], [board.material, '#ffffff', '#7f8a8c']].map(([m, on, off]) => ({ m, on: new THREE.Color(on), off: new THREE.Color(off) }));
+  const setLights = (k) => { // 0 꺼짐 → 1 켜짐
+    hemi.intensity = 0.62 + 1.68 * k; sun.intensity = 1.15 + 0.55 * k; fill.intensity = 0.1 + 0.45 * k;
+    for (const d of dim) d.m.color.copy(d.off).lerp(d.on, k);
+  };
+  return { aim, setDoor, setLights, outer, wallSwitch, lamp, drawers, outside: { calls: glass ? 2 : 1, triangles: outside.geometry.attributes.position.count / 3 + (glass ? panes.length * 2 : 0) } };
 }

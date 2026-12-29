@@ -10,6 +10,7 @@ export const ACTIONS = {
   dip: { start: 0.28, hit: 0.42, stop: 0.8, end: 1.25 },
   add: { start: 0.3, hit: 0.46, stop: 0.5, end: 1.25 }, // 고체 넣기
   pass: { start: 0.3, hit: 0.7, stop: 1.15, end: 1.45 }, // 검출관에 기체 통과
+  magnet: { start: 0.28, hit: 0.55, stop: 0.95, end: 1.4 }, // 자석을 비커에 대기
   wash: { start: 0.3, hit: 0.4, stop: 1.05, end: 1.35 },
 };
 // 닿은 뒤 pH 카드가 바뀔 때까지. 색이 먼저 보이게 합니다.

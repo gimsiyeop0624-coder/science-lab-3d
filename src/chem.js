@@ -10,6 +10,9 @@
 //
 // 고체·앙금·온도는 시간에 따라 변하므로 advance()가 조금씩 진행합니다. 어떤 물질이 반응하는지는
 // id가 아니라 materials.js의 태그(metal, carbonate, hydroxide)와 이온으로 정합니다.
+//
+// 한 걸음(0.05초)의 순서는 고정입니다: 가열·냉각 → 얼음 녹기 → 끓음 → 용해·재결정 → 산 반응.
+// 끓어서 날아간 물은 components에서 깎지 않고 steamMl에 따로 적습니다. 산·염기·지시약의 양이 그대로 남아 진해집니다.
 import { BEAKER_ML } from './content/acid-base.js';
 import { MATERIALS } from './content/materials.js';
 
@@ -59,7 +62,12 @@ export function solve(conc, sid) {
   return { pH: open, carbonate: Math.min(carbonate, total(10 ** -open)) };
 }
 
-export const ROOM_C = 25, MAX_C = 95;
+export const ROOM_C = 25, MAX_C = 100;
+export const BOIL_ACCEL = 8; // 교실용: 실제보다 8배 빨리 수증기가 됩니다
+const STEAM_J = 2257 / BOIL_ACCEL; // 물 1 mL를 수증기로 만드는 열 J
+const WATER_J = 4.18; // 물 1 mL의 열용량 J/K
+const ICE_AIR_W = 40; // 0°C에서 얼음이 공기에서 받는 열 W(교실용)
+const DRY_ML = 0.05; // 이보다 적게 남으면 다 끓은 것으로 봅니다
 const GLASS_J = 25; // 비커 유리의 열용량 J/K
 const COOL_S = 90; // 실온으로 식는 시간 상수
 const AIR = 28.97; // 공기의 평균 분자량. 이보다 무거운 기체는 비커 안에 고입니다.
@@ -67,19 +75,31 @@ const AIR = 28.97; // 공기의 평균 분자량. 이보다 무거운 기체는 
 // 비커 내용물. components·indicators: 넣은 mL, 나머지 양은 mmol
 //   lostCO2: 용액에서 빠져나간 탄산, dissolvedCO2: 고체가 녹으며 용액에 더해진 탄산
 //   ions: 고체가 녹아 생긴 양이온(앙금이 되면 음수), added: 처음 넣은 고체의 양(겉넓이 계산)
+//   layers: 물과 섞이지 않고 위에 뜬 액체 mL, dissolved: 물에 녹아 있는 고체, steamMl: 수증기로 날아간 물 mL
 //   gases: 지금 거품인 기체, pool: 비커 안 빈 공간에 고인 무거운 기체, made: 지금까지 생긴 기체
 export const emptyMix = () => ({
   components: {}, indicators: {}, lostCO2: 0, dissolvedCO2: 0,
   solids: {}, added: {}, precipitates: {}, ions: {},
   gases: { co2: 0, h2: 0 }, pool: { co2: 0, h2: 0 }, made: { co2: 0, h2: 0 },
+  layers: {}, dissolved: {}, steamMl: 0, boiling: false,
   tempC: ROOM_C, rate: 0, fresh: false,
   get gas() { return this.gases.co2; }, set gas(v) { this.gases.co2 = v; },
 });
 const sumOf = (o) => Object.values(o).reduce((a, b) => a + b, 0);
-export const volumeOf = (mix) => sumOf(mix.components) + sumOf(mix.indicators);
-export const isEmpty = (mix) => volumeOf(mix) <= 0 && sumOf(mix.solids) <= 0;
-const heatCapacity = (mix) => [...Object.entries(mix.components), ...Object.entries(mix.indicators)]
-  .reduce((j, [id, ml]) => j + ml * MATERIALS[id].density * MATERIALS[id].cp, GLASS_J);
+// volumeOf: 물층(농도의 기준), layersOf: 위에 뜬 층, totalOf: 둘을 합친 용량과 수위
+export const volumeOf = (mix) => sumOf(mix.components) + sumOf(mix.indicators) - mix.steamMl;
+export const layersOf = (mix) => sumOf(mix.layers);
+export const totalOf = (mix) => volumeOf(mix) + layersOf(mix);
+const poured = (mix) => sumOf(mix.components) + sumOf(mix.indicators) + layersOf(mix);
+export const isEmpty = (mix) => poured(mix) <= 0 && sumOf(mix.solids) <= 0 && sumOf(mix.dissolved) <= 0;
+export const isDry = (mix) => mix.steamMl > 0 && volumeOf(mix) <= 0; // 물이 다 끓어 날아감
+const liquidJ = (mix) => [mix.components, mix.indicators, mix.layers].flatMap(Object.entries)
+  .reduce((j, [id, ml]) => j + ml * MATERIALS[id].density * MATERIALS[id].cp, 0) - mix.steamMl * WATER_J;
+const heatCapacity = (mix) => GLASS_J + Math.max(0, liquidJ(mix));
+// 고체가 다 녹으면 되는 액체 mL. 비커가 넘치지 않게 미리 셉니다.
+export const meltMl = (id, mmol) => (MATERIALS[id].melt ? (mmol * MATERIALS[id].molarMass) / 1000 / MATERIALS[MATERIALS[id].melt.into].density : 0);
+export const pendingMl = (mix) => Object.entries(mix.solids).reduce((v, [id, n]) => v + meltMl(id, n), 0);
+export const roomLeft = (mix, capacity = BEAKER_ML) => Math.max(0, capacity - totalOf(mix) - pendingMl(mix));
 const chargeOf = (ion) => Object.values(MATERIALS).find((m) => m.cation?.id === ion).cation.charge;
 
 // 약산별 mmol과 센 이온의 전하(mmol)
@@ -121,6 +141,7 @@ export const pourAmount = (want, remaining, volume, capacity = BEAKER_ML) =>
 export function addTo(mix, group, id, amount) {
   if (amount > 0) {
     const before = heatCapacity(mix);
+    if (group === 'components' && MATERIALS[id].miscible === false) group = 'layers';
     mix[group][id] = (mix[group][id] || 0) + amount;
     if (group === 'solids') mix.added[id] = (mix.added[id] || 0) + amount;
     else mix.tempC = ROOM_C + ((mix.tempC - ROOM_C) * before) / heatCapacity(mix);
@@ -129,19 +150,24 @@ export function addTo(mix, group, id, amount) {
   return settle(mix);
 }
 
-// 비커에서 비커로: 모든 내용물이 같은 비율로 옮겨 갑니다.
-const POURED = ['components', 'indicators', 'solids', 'added', 'precipitates', 'ions', 'gases'];
+// 비커에서 비커로: 위에 뜬 층이 먼저 나가고, 물층의 내용물은 모두 같은 비율로 옮겨 갑니다.
+const POURED = ['components', 'indicators', 'solids', 'added', 'dissolved', 'precipitates', 'ions', 'gases'];
 export function transfer(from, to, ml) {
-  const v = volumeOf(from);
-  if (v <= 0 || ml <= 0) return;
-  const k = Math.min(1, ml / v), before = heatCapacity(to), warm = from.tempC;
-  for (const group of POURED) {
+  const v = volumeOf(from), top = layersOf(from);
+  if (v + top <= 0 || ml <= 0) return;
+  const before = heatCapacity(to), warm = from.tempC, skim = top > 0 ? Math.min(1, ml / top) : 0;
+  for (const [id, amount] of Object.entries(from.layers)) {
+    if (skim > 0) to.layers[id] = (to.layers[id] || 0) + amount * skim;
+    if (skim === 1) delete from.layers[id]; else from.layers[id] = amount * (1 - skim);
+  }
+  const k = v > 0 ? Math.min(1, (ml - top * skim) / v) : 0;
+  if (k > 0) for (const group of POURED) {
     for (const [id, amount] of Object.entries(from[group])) {
       to[group][id] = (to[group][id] || 0) + amount * k;
       if (k === 1 && group !== 'gases') delete from[group][id]; else from[group][id] = amount * (1 - k);
     }
   }
-  for (const key of ['lostCO2', 'dissolvedCO2']) { to[key] += from[key] * k; from[key] *= 1 - k; }
+  for (const key of ['lostCO2', 'dissolvedCO2', 'steamMl']) { to[key] += from[key] * k; from[key] *= 1 - k; }
   to.tempC = warm + ((to.tempC - warm) * before) / heatCapacity(to);
   to.fresh = true;
   settle(to);
@@ -234,21 +260,102 @@ export function passGas(from, tube) {
   return moved / 2;
 }
 
+// 물 1 mL에 녹을 수 있는 mmol. 온도표 사이는 곧게 잇습니다.
+export function solubilityAt(id, tempC) {
+  const t = MATERIALS[id].saturation, i = Math.max(1, Math.min(t.length - 1, t.findIndex(([c]) => c >= tempC)));
+  if (tempC >= t.at(-1)[0]) return t.at(-1)[1];
+  const [c0, s0] = t[i - 1], [c1, s1] = t[i];
+  return s0 + ((s1 - s0) * Math.max(0, tempC - c0)) / (c1 - c0);
+}
+// 물에 녹기와 재결정: 포화까지 녹고, 물이 줄거나 식어 넘친 만큼은 다시 고체가 됩니다.
+function dissolveInWater(mix, dt) {
+  let changed = false;
+  const v = Math.max(0, volumeOf(mix));
+  for (const id of new Set([...Object.keys(mix.dissolved), ...Object.keys(mix.solids)])) {
+    const m = MATERIALS[id];
+    if (!m.saturation) continue;
+    const cap = solubilityAt(id, mix.tempC) * v, had = mix.dissolved[id] || 0, n = mix.solids[id] || 0;
+    let move; // + 녹음, − 다시 고체
+    if (had > cap) move = cap - had;
+    else {
+      const most = Math.min(n, cap - had), full = Math.max(n, mix.added[id] || 0);
+      const step = cap > 0 ? m.dissolveRate * Math.cbrt(full * n * n) * Math.sqrt(1 - had / cap) * 2 ** ((mix.tempC - ROOM_C) / 25) * dt : 0;
+      move = n < SOLID_END ? most : Math.min(most, step);
+    }
+    if (Math.abs(move) < 1e-9) continue;
+    mix.dissolved[id] = had + move; mix.solids[id] = n - move;
+    if (mix.dissolved[id] < 1e-9) delete mix.dissolved[id];
+    if (mix.solids[id] < 1e-9) { delete mix.solids[id]; delete mix.added[id]; } else mix.added[id] = Math.max(mix.added[id] || 0, mix.solids[id]);
+    changed = true;
+  }
+  return changed;
+}
+// 얼음처럼 녹는 고체. 녹는 열은 액체에서 빼앗고, 0°C까지 식으면 공기의 열로 천천히 녹습니다.
+function meltSolids(mix, dt) {
+  let changed = false;
+  for (const [id, n] of Object.entries(mix.solids)) {
+    const { melt } = MATERIALS[id];
+    if (!melt || n <= 0) continue;
+    const water = liquidJ(mix), store = water > 0 ? water : GLASS_J, warm = Math.max(0, mix.tempC - melt.at);
+    const want = Math.min(n, melt.rate * Math.max(1, warm / 25) * dt), drawn = Math.min(want, (warm * store) / melt.heat);
+    let used = drawn < want ? Math.min(n, drawn + (ICE_AIR_W * dt) / melt.heat) : drawn;
+    if (n - used < SOLID_END) used = n;
+    const ml = meltMl(id, used), cool = mix.tempC - (drawn * melt.heat) / store;
+    mix.tempC = Math.max(melt.at, melt.at + ((cool - melt.at) * store) / (store + ml * WATER_J));
+    mix.components[melt.into] = (mix.components[melt.into] || 0) + ml;
+    mix.solids[id] = n - used;
+    if (mix.solids[id] <= 0) { delete mix.solids[id]; delete mix.added[id]; }
+    settle(mix);
+    changed = true;
+  }
+  return changed;
+}
+const melting = (mix) => Object.entries(mix.solids).some(([id, n]) => n > 0 && MATERIALS[id].melt);
+// 100°C를 넘는 열은 온도 대신 물을 수증기로 바꿉니다.
+function boil(mix) {
+  if (mix.tempC < MAX_C) return;
+  const v = volumeOf(mix), ml = ((mix.tempC - MAX_C) * heatCapacity(mix)) / STEAM_J;
+  mix.tempC = MAX_C;
+  if (v <= 0 || ml <= 0) return;
+  mix.steamMl = v - ml < DRY_ML ? sumOf(mix.components) + sumOf(mix.indicators) : mix.steamMl + ml;
+  mix.boiling = true;
+  settle(mix);
+}
+// 램프가 켜져 있으면 가열만, 꺼져 있으면 실온으로 식거나 데워지기만 합니다.
+function heat(mix, dt, power, room) {
+  if (power > 0) mix.tempC += (power * dt) / heatCapacity(mix);
+  else if (Math.abs(mix.tempC - room) > 0.01) { if (!melting(mix)) mix.tempC -= ((mix.tempC - room) * dt) / COOL_S; }
+  else return false;
+  return true;
+}
+
+// 자석에 붙는 고체를 모두 꺼내 { id: mmol }로 돌려줍니다.
+export const magneticIn = (mix) => Object.entries(mix.solids).filter(([id, n]) => n > 0 && MATERIALS[id].magnetic);
+export function attract(mix) {
+  const out = Object.fromEntries(magneticIn(mix));
+  for (const id of Object.keys(out)) { delete mix.solids[id]; delete mix.added[id]; }
+  return out;
+}
+
 // dt초를 진행합니다. env.power: 가열 전력 W, env.room: 실온. 내용물이나 온도가 바뀌면 true
 export function advance(mix, dt, { power = 0, room = ROOM_C } = {}) {
   const made = sumOf(mix.made);
-  let changed = false;
-  if (volumeOf(mix) > 0) {
-    if (mix.fresh) { mix.fresh = false; changed = precipitateFromSolution(mix); }
+  let changed = mix.boiling;
+  mix.boiling = false;
+  if (totalOf(mix) > 0 || melting(mix)) {
+    if (mix.fresh && volumeOf(mix) > 0) { mix.fresh = false; changed = precipitateFromSolution(mix) || changed; }
     for (let left = dt; left > 1e-9; left -= 0.05) {
       const h = Math.min(0.05, left);
-      if (sumOf(mix.solids) + sumOf(mix.precipitates) > 0) changed = dissolve(mix, h) || changed;
-      if (power > 0 || Math.abs(mix.tempC - room) > 0.01) {
-        mix.tempC = Math.min(MAX_C, mix.tempC + (power * h) / heatCapacity(mix) - ((mix.tempC - room) * h) / COOL_S);
-        changed = true;
-      }
+      changed = heat(mix, h, power, room) || changed;
+      changed = meltSolids(mix, h) || changed;
+      boil(mix);
+      changed = dissolveInWater(mix, h) || changed;
+      if (volumeOf(mix) > 0 && sumOf(mix.solids) + sumOf(mix.precipitates) > 0) changed = dissolve(mix, h) || changed;
     }
-  } else if (mix.tempC !== room) { mix.tempC = room; changed = true; }
+  } else if (mix.tempC !== room && !(isDry(mix) && power > 0)) {
+    mix.tempC = isDry(mix) && Math.abs(mix.tempC - room) > 0.1 ? room + (mix.tempC - room) * Math.exp(-dt / COOL_S) : room;
+    changed = true;
+  }
   mix.rate = dt > 0 ? (sumOf(mix.made) - made) / dt : 0;
   return changed;
 }
@@ -261,7 +368,7 @@ export function fizzOf(mix) {
 }
 // 거품이 빠져나갑니다. 공기보다 무거운 기체는 비커의 빈 공간에 한동안 고입니다(1몰 = 24.5 L).
 export function releaseGas(mix, dt) {
-  const v = volumeOf(mix), room = Math.max(0, BEAKER_ML - v) / 24.5;
+  const v = volumeOf(mix), room = Math.max(0, BEAKER_ML - totalOf(mix)) / 24.5;
   for (const id of Object.keys(mix.gases)) {
     const out = mix.gases[id] * (1 - Math.exp(-dt / 1.8));
     mix.gases[id] -= out;
@@ -296,7 +403,12 @@ const blend = (entries) => {
 // 지시약이 묽어질수록 색이 옅어지고(흡광: 1 − e^(−k·농도)), 앙금이 있으면 흰빛으로 흐려집니다.
 export function mixColor(mix, pH = pHOf(mix)) {
   const comps = Object.entries(mix.components).filter(([, ml]) => ml > 0);
-  const base = comps.length ? blend(comps.map(([id, ml]) => [rgb(MATERIALS[id].tint), ml])) : rgb('#e4eef2');
+  let base = comps.length ? blend(comps.map(([id, ml]) => [rgb(MATERIALS[id].tint), ml])) : rgb('#e4eef2');
+  // 색이 있는 이온(철)은 진할수록 용액을 옅게 물들입니다
+  for (const [ion, n] of Object.entries(mix.ions)) {
+    const hue = Object.values(MATERIALS).find((m) => m.cation?.id === ion).cation.tint;
+    if (hue && n > 0 && volumeOf(mix) > 0) base = lerp(base, rgb(hue), Math.min(0.7, (8 * n) / volumeOf(mix)));
+  }
   const inds = Object.entries(mix.indicators).filter(([, ml]) => ml > 0);
   const cloud = (c) => hex(lerp(c, [252, 252, 248], 0.75 * turbidityOf(mix)));
   if (!inds.length) return cloud(base);

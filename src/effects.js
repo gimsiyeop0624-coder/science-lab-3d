@@ -1,5 +1,6 @@
 // 거품·물줄기·방울·튀김. 상태는 바꾸지 않고 보여 주기만 합니다.
 import * as THREE from 'three';
+import { textTexture } from './textures.js';
 
 const COUNT = 26;
 const bubbleGeo = new THREE.SphereGeometry(1, 8, 6);
@@ -19,7 +20,7 @@ export function createBubbles(radius) {
       const rise = top - bottom + 0.012 * fizz + 0.026 * surge * fizz;
       seeds.forEach((b, i) => {
         const k = (b.p + t * b.v) % 1, on = i / COUNT < 0.25 + fizz * 0.75;
-        const s = on ? b.s * (1 + surge * 0.5) * (0.5 + k * 0.8) * (k > 0.93 ? (1 - k) / 0.07 : 1) : 0;
+        const s = on ? b.s * (1 + surge * 0.8) * (0.5 + k * 0.8) * (k > 0.93 ? (1 - k) / 0.07 : 1) : 0;
         M.makeScale(s, s, s).setPosition(Math.cos(b.a + k) * b.r, bottom + k * rise, Math.sin(b.a + k) * b.r);
         mesh.setMatrixAt(i, M);
       });
@@ -28,12 +29,17 @@ export function createBubbles(radius) {
   };
 }
 
-// 비커 속 고체. ribbon은 반응하는 동안 거품에 떠오르고, powder는 바닥에 쌓입니다. count: 넣은 조각·스푼, left: 남은 몫 0..1
+// 비커 속 고체. ribbon은 반응하는 동안 거품에 떠오르고, powder·chunk는 바닥에 쌓이고, cube(얼음)는 물에 뜹니다.
+// count: 넣은 조각·스푼, left: 남은 몫 0..1
+const SOLID_GEO = {
+  ribbon: () => new THREE.BoxGeometry(0.024, 0.0012, 0.005), powder: () => new THREE.OctahedronGeometry(0.0034),
+  chunk: () => new THREE.DodecahedronGeometry(0.0056).scale(1.25, 0.75, 1), cube: () => new THREE.BoxGeometry(0.02, 0.017, 0.02),
+};
 export function createSolid(shape, color, radius) {
-  const ribbon = shape === 'ribbon', PER = ribbon ? 1 : 16, N = PER * (ribbon ? 12 : 4);
-  const geo = ribbon ? new THREE.BoxGeometry(0.024, 0.0012, 0.005) : new THREE.OctahedronGeometry(0.0034);
+  const ribbon = shape === 'ribbon', cube = shape === 'cube', PER = shape === 'powder' ? 16 : 1, N = PER * (shape === 'powder' ? 4 : 12);
+  const geo = SOLID_GEO[shape]();
   // 액체 뒤에 그려야 비커 옆에서도 보입니다
-  const mesh = new THREE.InstancedMesh(geo, new THREE.MeshStandardMaterial({ color, roughness: 0.55, transparent: true }), N);
+  const mesh = new THREE.InstancedMesh(geo, new THREE.MeshStandardMaterial({ color, roughness: cube ? 0.15 : 0.55, transparent: true, opacity: cube ? 0.72 : 1, emissive: cube ? '#3a6f8a' : '#000000', emissiveIntensity: 0.35 }), N);
   mesh.renderOrder = 2; mesh.visible = false; mesh.frustumCulled = false;
   const Q = new THREE.Quaternion(), E = new THREE.Euler(), P = new THREE.Vector3(), S = new THREE.Vector3();
   let lift = 0;
@@ -50,6 +56,14 @@ export function createSolid(shape, color, radius) {
           const r = Math.sqrt((i + 0.3) / 12) * (radius - 0.013), wob = lively ? Math.sin(t * 17 + i * 2) : 0;
           P.set(Math.cos(a) * r, bottom + 0.002 + i * 0.0013 + lift * Math.max(0, top - bottom - 0.003) + wob * 0.0012, Math.sin(a) * r);
           Q.setFromEuler(E.set(wob * 0.2, a * 1.7, 0.12 * Math.sin(i * 3) + wob * 0.15)); S.set(k, k > 0 ? 1 : 0, 0.5 * k + 0.5 * Math.min(1, k * 9));
+        } else if (cube) {
+          // 세 조각씩 겹치고, 물이 있으면 수면에 떠서 조금씩 흔들립니다
+          const row = Math.floor(i / 3), s = i < shown ? Math.cbrt(left) : 0, c = (i % 3) * 2.094 + row * 1.05, float = Math.max(bottom + 0.0085, top - 0.006 - row * 0.016);
+          P.set(Math.cos(c) * radius * 0.5, float + (top > bottom + 0.012 ? Math.sin(t * 1.7 + i) * 0.0012 : row * 0.017), Math.sin(c) * radius * 0.5);
+          Q.setFromEuler(E.set(0.12 * Math.sin(t * 1.3 + i * 2), c + i, 0.12 * Math.cos(t * 1.1 + i))); S.setScalar(s);
+        } else if (shape === 'chunk') {
+          const r = i ? Math.sqrt(((i % 6) + 0.5) / 6) * radius * 0.72 : 0;
+          P.set(Math.cos(a) * r, bottom + 0.005 + Math.floor(i / 6) * 0.008, Math.sin(a) * r); Q.setFromEuler(E.set(i, i * 2.1, 0)); S.setScalar(k);
         } else {
           const r = Math.sqrt((i + 0.5) / N) * radius * 0.85;
           P.set(Math.cos(a) * r, bottom + 0.001 + ((i * 7) % 3) * 0.0012 * k, Math.sin(a) * r); Q.identity(); S.setScalar(k);
@@ -57,6 +71,35 @@ export function createSolid(shape, color, radius) {
         mesh.setMatrixAt(i, M.compose(P, Q, S));
       }
       mesh.instanceMatrix.needsUpdate = true;
+    },
+  };
+}
+
+// 끓을 때 피어오르는 흰 수증기. 점 28개를 한 번에 그립니다.
+export function createSteam(scene) {
+  const N = 28, pos = new Float32Array(N * 3), col = new Float32Array(N * 4).fill(1), geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setAttribute('color', new THREE.BufferAttribute(col, 4));
+  const puff = textTexture(64, 64, (g) => {
+    const s = g.createRadialGradient(32, 32, 2, 32, 32, 31);
+    s.addColorStop(0, 'rgba(255,255,255,.9)'); s.addColorStop(0.5, 'rgba(255,255,255,.4)'); s.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = s; g.fillRect(0, 0, 64, 64);
+  });
+  const cloud = new THREE.Points(geo, new THREE.PointsMaterial({ map: puff, size: 0.1, vertexColors: true, transparent: true, depthWrite: false }));
+  cloud.frustumCulled = false; cloud.visible = false; cloud.renderOrder = 5; scene.add(cloud);
+  let power = 0;
+  return {
+    get power() { return power; },
+    hide() { power = 0; cloud.visible = false; },
+    update(t, dt, want, x, y, z) {
+      power += Math.sign(want - power) * Math.min(Math.abs(want - power), dt / 0.8);
+      cloud.visible = power > 0.01;
+      if (!cloud.visible) return;
+      for (let i = 0; i < N; i++) {
+        const k = (t * (0.34 + (i % 5) * 0.03) + i * 0.618) % 1, spread = 0.02 + 0.07 * k;
+        pos[i * 3] = x + Math.cos(i * 2.4 + k * 2) * spread; pos[i * 3 + 1] = y + 0.02 + k * 0.42; pos[i * 3 + 2] = z + Math.sin(i * 2.4 + k * 2) * spread;
+        col[i * 4 + 3] = power * 0.75 * Math.sin(Math.PI * Math.min(1, k * 1.15 + 0.05)) * (i / N < power ? 1 : 0);
+      }
+      geo.attributes.position.needsUpdate = geo.attributes.color.needsUpdate = true;
     },
   };
 }
